@@ -20,7 +20,8 @@ steps:
         agents:
           provider: "gcp"
           image: "${IMAGE_UBUNTU_X86_64}"
-          machineType: "c2-standard-16"
+          machineType: "c4d-standard-16"
+          diskType: "hyperdisk-balanced"
         matrix:
           - "snapshot"
           - "staging"
@@ -38,7 +39,7 @@ steps:
         agents:
           provider: "aws"
           imagePrefix: "${IMAGE_UBUNTU_ARM_64}"
-          instanceType: "t4g.2xlarge"
+          instanceType: "c8g.2xlarge"
         matrix:
           - "snapshot"
           - "staging"
@@ -55,7 +56,8 @@ steps:
     agents:
       provider: "gcp"
       image: "${IMAGE_UBUNTU_X86_64}"
-      machineType: "c2-standard-16"
+      machineType: "c4d-standard-16"
+      diskType: "hyperdisk-balanced"
     matrix:
       - "snapshot"
       - "staging"
@@ -63,3 +65,18 @@ steps:
     depends_on:
       - step: "package"
         allow_failure: false
+
+  - wait: ~
+
+  - label: ":wastebasket: Delete build artifacts"
+    key: "delete_build_artifacts"
+    command: "true"
+    plugins:
+      - elastic/vault-secrets#v0.1.1:
+          path: "kv/ci-shared/manage-buildkite-artifacts/delete"
+          field: "token"
+          env_var: "BUILDKITE_API_TOKEN"
+      - elastic/delete-build-artifacts#v0.1.0:
+          continue-on-error: true
+    agents:
+      provider: k8s

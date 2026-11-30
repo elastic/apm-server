@@ -41,13 +41,13 @@ import (
 	"github.com/elastic/beats/v7/libbeat/common/reload"
 	"github.com/elastic/beats/v7/libbeat/management"
 	"github.com/elastic/beats/v7/libbeat/tests/integration"
+	"github.com/elastic/beats/v7/pkg/config"
+	"github.com/elastic/beats/v7/pkg/logp"
+	"github.com/elastic/beats/v7/pkg/logp/logptest"
+	"github.com/elastic/beats/v7/pkg/monitoring"
 	xpacklbmanagement "github.com/elastic/beats/v7/x-pack/libbeat/management"
 	"github.com/elastic/elastic-agent-client/v7/pkg/client"
 	"github.com/elastic/elastic-agent-client/v7/pkg/proto"
-	"github.com/elastic/elastic-agent-libs/config"
-	"github.com/elastic/elastic-agent-libs/logp"
-	"github.com/elastic/elastic-agent-libs/logp/logptest"
-	"github.com/elastic/elastic-agent-libs/monitoring"
 	"github.com/elastic/go-docappender/v2"
 	"github.com/elastic/go-docappender/v2/docappendertest"
 
@@ -218,7 +218,12 @@ func TestLibbeatMetrics(t *testing.T) {
 		},
 	}, snapshot)
 
-	snapshot = monitoring.CollectStructSnapshot(statsRegistry.GetRegistry("output"), monitoring.Full, false)
+	assert.Eventually(t, func() bool {
+		snapshot = monitoring.CollectStructSnapshot(statsRegistry.GetRegistry("output"), monitoring.Full, false)
+		elasticsearch := snapshot["elasticsearch"].(map[string]any)
+		bulkRequests := elasticsearch["bulk_requests"].(map[string]any)
+		return bulkRequests["available"] == int64(10)
+	}, 10*time.Second, 100*time.Millisecond)
 	assert.Equal(t, map[string]any{
 		"elasticsearch": map[string]any{
 			"bulk_requests": map[string]any{
@@ -724,7 +729,7 @@ func newMockManager() *mockManager {
 	}
 }
 
-func (m *mockManager) Enabled() bool {
+func (m *mockManager) ConfigFromControlProtocol() bool {
 	return m.enabled
 }
 

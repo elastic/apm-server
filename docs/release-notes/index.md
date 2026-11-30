@@ -24,6 +24,30 @@ To check for security updates, go to [Security announcements for the Elastic sta
 % ### Fixes [apm-next-fixes]
 % * 1 sentence describing the change. ([#PR number](https://github.com/elastic/apm-server/pull/PR number))
 
+## 9.5.7 [apm-9.5.7-release-notes]
+
+### Features and enhancements [apm-9.5.7-features-enhancements]
+
+* Increase the maximum allowed concurrent decoders so throughput can scale with memory limits up to 64 GiB (previously capped at ~20 GiB). ([#22354](https://github.com/elastic/apm-server/pull/22354))
+* Added support for OpenTelemetry semantic conventions v1.33. ([#22375](https://github.com/elastic/apm-server/pull/22375))
+* Add `apm-server keystore add --from-dir` to import each file in a directory as a secret, using the filename as the key. ([#22305](https://github.com/elastic/apm-server/pull/22305))
+
+## 9.5.6 [apm-9.5.6-release-notes]
+
+::::{important}
+This release contains security fixes. Please see our [security advisory](https://discuss.elastic.co/c/announcements/security-announcements/31) for more details.
+::::
+
+### Features and enhancements [apm-9.5.6-features-enhancements]
+
+* Limit OTLP/gRPC and OTLP/HTTP request bodies to 64MiB, whether uncompressed or decompressed. ([#22208](https://github.com/elastic/apm-server/pull/22208))
+
+### Fixes [apm-9.5.6-fixes]
+
+* Record the HTTP status of failed OTLP/HTTP requests in request logs and monitoring metrics, and return HTTP 403 instead of HTTP 500 for unauthorized ingest. ([#22209](https://github.com/elastic/apm-server/pull/22209))
+* Fix a deadlock in Tail-Based Sampling that stops APM Server from accepting data when storage rotation runs during a paged read of trace events. ([#22144](https://github.com/elastic/apm-server/pull/22144)). For more details, refer to our known issues [page](https://www.elastic.co/docs/release-notes/apm/known-issues)
+* Fix agent configuration cache collisions between service name and environment. ([#22046](https://github.com/elastic/apm-server/pull/22046))
+
 ## 9.5.5 [apm-9.5.5-release-notes]
 
 _No new features, enhancements, or fixes._
@@ -49,6 +73,29 @@ _No new features, enhancements, or fixes._
 ### Fixes [apm-9.5.0-fixes]
 
 * Skip loading and applying source maps that exceed the configured `max_sourcemap_size` limit (default 500MiB) to prevent excessive memory usage. ([#21520](https://github.com/elastic/apm-server/pull/21520))
+
+## 9.4.10 [apm-9.4.10-release-notes]
+
+### Features and enhancements [apm-9.4.10-features-enhancements]
+
+* Increase the maximum allowed concurrent decoders so throughput can scale with memory limits up to 64 GiB (previously capped at ~20 GiB). ([#22354](https://github.com/elastic/apm-server/pull/22354))
+* Added support for OpenTelemetry semantic conventions v1.33. ([#22375](https://github.com/elastic/apm-server/pull/22375))
+
+## 9.4.9 [apm-9.4.9-release-notes]
+
+::::{important}
+This release contains security fixes. Please see our [security advisory](https://discuss.elastic.co/c/announcements/security-announcements/31) for more details.
+::::
+
+### Features and enhancements [apm-9.4.9-features-enhancements]
+
+* Limit OTLP/gRPC and OTLP/HTTP request bodies to 64MiB, whether uncompressed or decompressed. ([#22208](https://github.com/elastic/apm-server/pull/22208))
+
+### Fixes [apm-9.4.9-fixes]
+
+* Record the HTTP status of failed OTLP/HTTP requests in request logs and monitoring metrics, and return HTTP 403 instead of HTTP 500 for unauthorized ingest. ([#22209](https://github.com/elastic/apm-server/pull/22209))
+* Fix a deadlock in Tail-Based Sampling that stops APM Server from accepting data when storage rotation runs during a paged read of trace events. ([#22144](https://github.com/elastic/apm-server/pull/22144)). For more details, refer to our known issues [page](https://www.elastic.co/docs/release-notes/apm/known-issues)
+* Fix agent configuration cache collisions between service name and environment. ([#22046](https://github.com/elastic/apm-server/pull/22046))
 
 ## 9.4.8 [apm-9.4.8-release-notes]
 
