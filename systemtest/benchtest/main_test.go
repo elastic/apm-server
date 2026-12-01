@@ -220,7 +220,7 @@ func TestAddExpvarMetrics(t *testing.T) {
 			select {
 			case ok := <-watch:
 				require.True(t, ok, "collector stopped before observing metrics")
-			case <-time.After(30 * time.Second):
+			case <-time.After(5 * time.Second):
 				t.Fatal("timed out waiting for collector to observe metrics")
 			}
 			cancel()
