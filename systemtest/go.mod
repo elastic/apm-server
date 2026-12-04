@@ -14,7 +14,7 @@ require (
 	github.com/moby/moby/api v1.57.0
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
-	github.com/tidwall/gjson v1.20.6
+	github.com/tidwall/gjson v1.20.7
 	go.elastic.co/apm/v2 v2.7.12
 	go.elastic.co/fastjson v1.5.1
 	go.opentelemetry.io/collector/pdata v1.72.0
