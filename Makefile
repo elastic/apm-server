@@ -13,10 +13,9 @@ GOTESTFLAGS?=
 
 # Prevent unintended modifications of go.[mod|sum]
 GOMODFLAG?=-mod=readonly
-# http2legacy has been added to mitigate the changes on http2
-# package on go 1.27 https://pkg.go.dev/golang.org/x/net/http2
-# An issue is created to implement long term fix on 
-# gmux: https://github.com/elastic/gmux/issues/103
+# http2legacy mitigates the changes to golang.org/x/net/http2 in Go 1.27
+# (https://pkg.go.dev/golang.org/x/net/http2), see
+# https://github.com/golang/go/issues/82945.
 DEFAULT_TAGS=grpcnotrace,pebblegozstd,nooteloutput,http2legacy
 
 PYTHON_ENV?=.
@@ -247,7 +246,7 @@ STATICCHECK_CHECKS?=all,-ST1000
 
 .PHONY: staticcheck
 staticcheck:
-	go tool honnef.co/go/tools/cmd/staticcheck -checks=$(STATICCHECK_CHECKS) ./...
+	go tool honnef.co/go/tools/cmd/staticcheck -checks=$(STATICCHECK_CHECKS) -tags=$(DEFAULT_TAGS) ./...
 
 .PHONY: check-headers
 check-headers:
