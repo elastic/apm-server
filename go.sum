@@ -197,8 +197,8 @@ github.com/elastic/apm-perf v0.0.0-20250207152505-1dbeb202ff22 h1:br+XeQOcxNFSv+
 github.com/elastic/apm-perf v0.0.0-20250207152505-1dbeb202ff22/go.mod h1:gE+FV7xXv0/nBenviCvpvnvTpUkjJXtuOWs2UT+ZRtw=
 github.com/elastic/apm-tools v0.0.0-20250124173757-336011228dbe h1:LDtn/A8Tsfz8DQlbXtmDud9ha9oOGriwJGB7V0Ozik8=
 github.com/elastic/apm-tools v0.0.0-20250124173757-336011228dbe/go.mod h1:SIlGcpTnnosxZ3OvoRC7ADxhHdlsu/nwUdVMF9OkgYc=
-github.com/elastic/beats/v7 v7.0.0-alpha2.0.20261204040936-b462468be2c7 h1:Q8//sVmrceh6+o2ymEMH+pUaWvvbPIG42ZF/Ak77/zs=
-github.com/elastic/beats/v7 v7.0.0-alpha2.0.20261204040936-b462468be2c7/go.mod h1:A05X10AHQuofo4IZgcoJ3LnFSfjRjwxnqRCqglcj23M=
+github.com/elastic/beats/v7 v7.0.0-alpha2.0.20261206230305-0ab3989bdd81 h1:buQ7iLgZ8nFUtYERwnny4eEGkX7qH6bNFpqc0GfsNNU=
+github.com/elastic/beats/v7 v7.0.0-alpha2.0.20261206230305-0ab3989bdd81/go.mod h1:mworHJbBUXBFVqykQ/fkLzpHLuEpQMlidw0Y5GoZ/jg=
 github.com/elastic/elastic-agent-client/v7 v7.20.0 h1:3aMCdZx+3ZqFT4YghogqWxTxtyGafxWjWQnJQJ10Rg8=
 github.com/elastic/elastic-agent-client/v7 v7.20.0/go.mod h1:dRGR6EAk5QnFvI5U1SDjwhKO1uva9BEqdDyJbput9Hk=
 github.com/elastic/elastic-agent-libs v0.47.0 h1:fltOh0mETIlW3LYExX62iacL63sHXSTfDB/8Qi+wXso=
@@ -231,8 +231,8 @@ github.com/elastic/gobench v0.0.0-20250916092032-bff3bff26845 h1:huZvwNongB2P1X1
 github.com/elastic/gobench v0.0.0-20250916092032-bff3bff26845/go.mod h1:5AsY0WjYfcqssqh2y1YGUY6BJc22u4ZZW2MJ+xrhoyE=
 github.com/elastic/gokrb5/v8 v8.0.0-20251105095404-23cc45e6a102 h1:HBjzmhV2CkYn0qBDv9DN4/irmJ94xppH3kVL9VgBA8k=
 github.com/elastic/gokrb5/v8 v8.0.0-20251105095404-23cc45e6a102/go.mod h1:xoTq5saXNyokdlvOhMz+JQGU+RTzTtYzqo1Bc86q3Fs=
-github.com/elastic/gosigar v0.14.4 h1:7NRnWJDFjEKpOjnHhtzrPGZWr9EMrYFsLjF4q0Czosk=
-github.com/elastic/gosigar v0.14.4/go.mod h1:tx91Eb3YgFk6y++h88fRAnxic3Si1ZDHooqnJU/hqo8=
+github.com/elastic/gosigar v0.14.5-0.20261124213408-549d0c417291 h1:JV7afkE1hJizEwaUaT2B/wOgNo8Od10TsgmQ8xeM4ls=
+github.com/elastic/gosigar v0.14.5-0.20261124213408-549d0c417291/go.mod h1:uV0ddsFvSWrjf/rBPwhM9mgRq/KU4UU6sAGLJ2Q+yAY=
 github.com/elastic/mock-es v0.0.0-20250530054253-8c3b6053f9b6 h1:JVNuBrmOoqLJgp9o68YBMnOrXCzQI3mCppW+suwRSlw=
 github.com/elastic/mock-es v0.0.0-20250530054253-8c3b6053f9b6/go.mod h1:cXqWcLnmu5y4QveTb2hjk7rgzkHMuZsqeXtbJpNAcu0=
 github.com/elastic/opentelemetry-lib v0.39.0 h1:cPm4ZiqKXiZKcTAnBQtqeOK3gwcihDRgfev5483AY64=
