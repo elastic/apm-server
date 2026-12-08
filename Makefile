@@ -13,7 +13,10 @@ GOTESTFLAGS?=
 
 # Prevent unintended modifications of go.[mod|sum]
 GOMODFLAG?=-mod=readonly
-DEFAULT_TAGS=grpcnotrace,pebblegozstd,nooteloutput
+# http2legacy mitigates the changes to golang.org/x/net/http2 in Go 1.27
+# (https://pkg.go.dev/golang.org/x/net/http2), see
+# https://github.com/golang/go/issues/82945.
+DEFAULT_TAGS=grpcnotrace,pebblegozstd,nooteloutput,http2legacy
 
 PYTHON_ENV?=.
 PYTHON_VENV_DIR:=$(PYTHON_ENV)/build/ve/$(shell go env GOOS)
@@ -243,7 +246,7 @@ STATICCHECK_CHECKS?=all,-ST1000
 
 .PHONY: staticcheck
 staticcheck:
-	go tool honnef.co/go/tools/cmd/staticcheck -checks=$(STATICCHECK_CHECKS) ./...
+	go tool honnef.co/go/tools/cmd/staticcheck -checks=$(STATICCHECK_CHECKS) -tags=$(DEFAULT_TAGS) ./...
 
 .PHONY: check-headers
 check-headers:
