@@ -3,7 +3,7 @@ kind: Kibana
 metadata:
   name: kibana
 spec:
-  version: 8.19.27-4e9eb1d2-SNAPSHOT
+  version: 8.19.27-7e32928a-SNAPSHOT
   count: 1
   elasticsearchRef:
     name: elasticsearch
