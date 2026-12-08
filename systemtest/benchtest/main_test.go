@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest"
 
@@ -126,6 +127,7 @@ func TestAddExpvarMetrics(t *testing.T) {
 		detailed        bool
 		responseMetrics []string
 		memstatsMetrics []string
+		expectedEvents  int64
 		expectedResult  map[string]float64
 	}{
 		{
@@ -137,6 +139,7 @@ func TestAddExpvarMetrics(t *testing.T) {
 				`"beat.memstats.rss": 1048576`,
 				`"apm-server.otlp.grpc.metrics.response.errors.count": 0`,
 			},
+			expectedEvents: 10,
 			expectedResult: map[string]float64{
 				"events/sec": 10,
 			},
@@ -150,6 +153,7 @@ func TestAddExpvarMetrics(t *testing.T) {
 				`"beat.memstats.rss": 1048576`,
 				`"apm-server.otlp.grpc.metrics.response.errors.count": 1`,
 			},
+			expectedEvents: 10,
 			expectedResult: map[string]float64{
 				"events/sec":          10,
 				"error_responses/sec": 1,
@@ -180,6 +184,7 @@ func TestAddExpvarMetrics(t *testing.T) {
 				`"HeapAlloc": 10240`,
 				`"HeapObjects": 102`,
 			},
+			expectedEvents: 24,
 			expectedResult: map[string]float64{
 				"events/sec":                 24,
 				"intake_events_accepted/sec": 111,
@@ -205,10 +210,19 @@ func TestAddExpvarMetrics(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			server := getTestServer(t, tt.responseMetrics, tt.memstatsMetrics)
 			defer server.Close()
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			collector, err := expvar.StartNewCollector(ctx, server.URL, 10*time.Millisecond, zaptest.NewLogger(t))
-			assert.NoError(t, err)
-			<-time.After(100 * time.Millisecond)
+			require.NoError(t, err)
+			// Wait for the first non-empty expvar sample.
+			watch, err := collector.WatchMetric(expvar.TotalEvents, tt.expectedEvents)
+			require.NoError(t, err)
+			select {
+			case ok := <-watch:
+				require.True(t, ok, "collector stopped before observing metrics")
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for collector to observe metrics")
+			}
 			cancel()
 
 			r := testing.BenchmarkResult{
@@ -233,11 +247,10 @@ func getTestServer(t *testing.T, responseMetrics, memstats []string) *httptest.S
 			w.WriteHeader(http.StatusOK)
 			response := "{}"
 			// 12 comes from the repeated calls made while querying expvar
-			if count > 12 {
+			if atomic.AddInt64(&count, 1) > 13 {
 				response = createResponse(responseMetrics, memstats)
 			}
 			w.Write([]byte(response))
-			atomic.AddInt64(&count, 1)
 		}),
 	)
 }
