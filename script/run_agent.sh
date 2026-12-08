@@ -11,7 +11,7 @@ apmdir=apm-server-$version-linux-x86_64
 builddir=build/distributions/$apmdir
 mkdir -p $builddir
 cp -f LICENSE.txt NOTICE.txt README.md apm-server.yml $builddir
-GOOS=linux go build -o $builddir/apm-server ./x-pack/apm-server
+GOOS=linux go build -tags=http2legacy -o $builddir/apm-server ./x-pack/apm-server
 
 imageid=$(docker image ls docker.elastic.co/beats/elastic-agent:"$version" -q)
 sha=$(docker inspect "$imageid" | grep org.label-schema.vcs-ref | awk -F ": \"" '{print $2}' | head -c 6)
