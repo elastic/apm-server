@@ -175,6 +175,7 @@ jobs:
         run: |
           EXPECTED_SHA256="a3f39507416f48c46b20cf09caeaa50b0f20f74af2b82d1337ca1cd83fc8404a"
           TERRAFORM_BIN="$(command -v terraform)"
+          [ -x "$TERRAFORM_BIN" ] || { echo "::error::terraform binary not found"; exit 1; }
           ACTUAL_SHA256="$(sha256sum "$TERRAFORM_BIN" | awk '{print $1}')"
           if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
             echo "::error::terraform binary checksum mismatch: expected $EXPECTED_SHA256, got $ACTUAL_SHA256 (binary: $TERRAFORM_BIN)"
