@@ -8,8 +8,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -45,7 +45,7 @@ func newUnlimitedReadWriter(sm *eventstorage.StorageManager) eventstorage.RW {
 func TestStorageManager_samplingDecisionTTL(t *testing.T) {
 	sm := newStorageManager(t)
 	rw := newUnlimitedReadWriter(sm)
-	traceID := uuid.Must(uuid.NewV4()).String()
+	traceID := uuid.NewV4().String()
 	err := rw.WriteTraceSampled(traceID, true)
 	assert.NoError(t, err)
 	sampled, err := rw.IsTraceSampled(traceID)
@@ -78,8 +78,8 @@ func TestStorageManager_samplingDecisionTTL(t *testing.T) {
 func TestStorageManager_eventTTL(t *testing.T) {
 	sm := newStorageManager(t)
 	rw := newUnlimitedReadWriter(sm)
-	traceID := uuid.Must(uuid.NewV4()).String()
-	txnID1 := uuid.Must(uuid.NewV4()).String()
+	traceID := uuid.NewV4().String()
+	txnID1 := uuid.NewV4().String()
 	txn1 := makeTransaction(txnID1, traceID)
 	err := rw.WriteTraceEvent(traceID, txnID1, txn1)
 	assert.NoError(t, err)
@@ -93,7 +93,7 @@ func TestStorageManager_eventTTL(t *testing.T) {
 	err = sm.RotatePartitions()
 	assert.NoError(t, err)
 
-	txnID2 := uuid.Must(uuid.NewV4()).String()
+	txnID2 := uuid.NewV4().String()
 	txn2 := makeTransaction(txnID2, traceID)
 	err = rw.WriteTraceEvent(traceID, txnID2, txn2)
 	assert.NoError(t, err)
@@ -205,8 +205,8 @@ func TestStorageManager_StorageLimit(t *testing.T) {
 	lsm, _ := sm.Size()
 	assert.Greater(t, lsm, int64(1))
 
-	traceID := uuid.Must(uuid.NewV4()).String()
-	txnID := uuid.Must(uuid.NewV4()).String()
+	traceID := uuid.NewV4().String()
+	txnID := uuid.NewV4().String()
 	txn := makeTransaction(txnID, traceID)
 
 	small := sm.NewReadWriter(1, 0)
@@ -320,8 +320,8 @@ func TestStorageManager_StorageLimitDiskUsageThreshold(t *testing.T) {
 			}()
 			require.NoError(t, sm.Flush())
 
-			traceID := uuid.Must(uuid.NewV4()).String()
-			txnID := uuid.Must(uuid.NewV4()).String()
+			traceID := uuid.NewV4().String()
+			txnID := uuid.NewV4().String()
 			txn := makeTransaction(txnID, traceID)
 
 			rw := sm.NewReadWriter(tc.storageLimit, tc.diskUsageThreshold)

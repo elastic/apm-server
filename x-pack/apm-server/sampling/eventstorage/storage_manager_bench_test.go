@@ -7,8 +7,8 @@ package eventstorage_test
 import (
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elastic/beats/v7/pkg/logp"
@@ -21,8 +21,8 @@ func BenchmarkStorageManager_Size(b *testing.B) {
 	go sm.Run(stopping, time.Second)
 	rw := newUnlimitedReadWriter(sm)
 	for range 1000 {
-		traceID := uuid.Must(uuid.NewV4()).String()
-		txnID := uuid.Must(uuid.NewV4()).String()
+		traceID := uuid.NewV4().String()
+		txnID := uuid.NewV4().String()
 		txn := makeTransaction(txnID, traceID)
 		err := rw.WriteTraceEvent(traceID, txnID, txn)
 		require.NoError(b, err)

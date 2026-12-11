@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -28,11 +28,11 @@ func TestTraceGroupsPolicies(t *testing.T) {
 			Event: &modelpb.Event{
 				Outcome: traceOutcome,
 			},
-			Trace: &modelpb.Trace{Id: uuid.Must(uuid.NewV4()).String()},
+			Trace: &modelpb.Trace{Id: uuid.NewV4().String()},
 			Transaction: &modelpb.Transaction{
 				Type: "type",
 				Name: traceName,
-				Id:   uuid.Must(uuid.NewV4()).String(),
+				Id:   uuid.NewV4().String(),
 			},
 		}
 	}
@@ -100,11 +100,11 @@ func TestTraceGroupsMax(t *testing.T) {
 				Service: &modelpb.Service{
 					Name: serviceName,
 				},
-				Trace: &modelpb.Trace{Id: uuid.Must(uuid.NewV4()).String()},
+				Trace: &modelpb.Trace{Id: uuid.NewV4().String()},
 				Transaction: &modelpb.Transaction{
 					Type: "type",
 					Name: "whatever",
-					Id:   uuid.Must(uuid.NewV4()).String(),
+					Id:   uuid.NewV4().String(),
 				},
 			})
 			require.NoError(t, err)
@@ -113,11 +113,11 @@ func TestTraceGroupsMax(t *testing.T) {
 	}
 
 	admitted, err := groups.sampleTrace(&modelpb.APMEvent{
-		Trace: &modelpb.Trace{Id: uuid.Must(uuid.NewV4()).String()},
+		Trace: &modelpb.Trace{Id: uuid.NewV4().String()},
 		Transaction: &modelpb.Transaction{
 			Type: "type",
 			Name: "overflow",
-			Id:   uuid.Must(uuid.NewV4()).String(),
+			Id:   uuid.NewV4().String(),
 		},
 	})
 	assert.Equal(t, errTooManyTraceGroups, err)
@@ -311,7 +311,7 @@ func BenchmarkTraceGroups(b *testing.B) {
 			Event: &modelpb.Event{Duration: uint64(time.Second)},
 			Transaction: &modelpb.Transaction{
 				Type: "type",
-				Name: uuid.Must(uuid.NewV4()).String(),
+				Name: uuid.NewV4().String(),
 			},
 		}
 		for pb.Next() {
