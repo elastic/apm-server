@@ -11,7 +11,7 @@ metadata:
 
 spec:
   type: tool
-  owner: group:obs-ds-intake-services
+  owner: group:managed-inputs
   lifecycle: production
 
 ---
@@ -26,7 +26,7 @@ metadata:
 
 spec:
   type: buildkite-pipeline
-  owner: group:obs-ds-intake-services
+  owner: group:managed-inputs
   system: buildkite
   implementation:
     apiVersion: buildkite.elastic.dev/v1
@@ -45,7 +45,50 @@ spec:
       cancel_intermediate_builds: false
       skip_intermediate_builds: false
       teams:
-        obs-ds-intake-services: {}
+        managed-inputs: {}
         observablt-robots: {}
         everyone:
           access_level: READ_ONLY
+<<<<<<< HEAD
+=======
+      env:
+        ELASTIC_PR_COMMENTS_ENABLED: "true"
+        SLACK_NOTIFICATIONS_SKIP_FOR_RETRIES: "true"
+
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: buildkite-pipeline-apm-server-version-bump
+  description: Buildkite Pipeline for APM Server Version Bump
+  links:
+    - title: Pipeline
+      url: https://buildkite.com/elastic/apm-server-version-bump
+
+spec:
+  type: buildkite-pipeline
+  owner: group:managed-inputs
+  system: buildkite
+  implementation:
+    apiVersion: buildkite.elastic.dev/v1
+    kind: Pipeline
+    metadata:
+      name: apm-server-version-bump
+    spec:
+      branch_configuration: "main"
+      repository: elastic/apm-server
+      pipeline_file: ".buildkite/version-bump-pipeline.yml"
+      provider_settings:
+        trigger_mode: none
+      cancel_intermediate_builds: true
+      cancel_intermediate_builds_branch_filter: "!main"
+      skip_intermediate_builds: true
+      skip_intermediate_builds_branch_filter: "!main"
+      teams:
+        managed-inputs: {}
+        observablt-robots: {}
+        artifact-management:
+          access_level: BUILD_AND_READ
+        everyone:
+          access_level: READ_ONLY
+>>>>>>> 6cb9d2e (Change owner from obs-ds-intake-services to managed-inputs (#22662))
