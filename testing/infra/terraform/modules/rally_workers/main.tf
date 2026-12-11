@@ -1,7 +1,7 @@
 provider "google" {
   project        = var.gcp_project
   region         = var.gcp_region
-  default_labels = module.tags
+  default_labels = module.tags.labels
 }
 
 locals {
