@@ -1,8 +1,8 @@
 # Default owner
-* @elastic/obs-ds-intake-services
+* @elastic/obs-ds-intake-services @elastic/managed-inputs
 
 # Sub-directories/files ownership
-/.github/workflows @elastic/obs-ds-intake-services @elastic/observablt-ci
+/.github/workflows @elastic/obs-ds-intake-services @elastic/managed-inputs @elastic/observablt-ci
 
 # Agentic workflow client triggers (elastic/oblt-aw distribution)
 /.github/workflows/trigger-obs-aw-* @elastic/observablt-ci
