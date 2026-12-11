@@ -18,8 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -58,7 +58,7 @@ func TestPublishSampledTraceIDs(t *testing.T) {
 
 	input := make([]string, 20)
 	for i := range input {
-		input[i] = uuid.Must(uuid.NewV4()).String()
+		input[i] = uuid.NewV4().String()
 	}
 
 	// Publish in a separate goroutine, as it may get blocked if we don't

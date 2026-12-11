@@ -7,9 +7,9 @@ package eventstorage_test
 import (
 	"fmt"
 	"testing"
+	"uuid"
 
 	"github.com/cockroachdb/pebble/v2"
-	"github.com/gofrs/uuid/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -252,7 +252,7 @@ func TestPrefixReadWriter_IsTraceSampled(t *testing.T) {
 		t.Run(fmt.Sprintf("sampled=%v,missing=%v", tc.sampled, tc.missing), func(t *testing.T) {
 			db := newDecisionPebble(t)
 			rw := eventstorage.NewPrefixReadWriter(db, 1, nopCodec{})
-			traceID := uuid.Must(uuid.NewV4()).String()
+			traceID := uuid.NewV4().String()
 			if !tc.missing {
 				err := rw.WriteTraceSampled(traceID, tc.sampled)
 				require.NoError(t, err)

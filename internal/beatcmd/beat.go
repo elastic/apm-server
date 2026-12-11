@@ -31,8 +31,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"go.elastic.co/apm/module/apmotel/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -120,10 +120,7 @@ func NewBeat(args BeatParams) (*Beat, error) {
 		beatName = hostname
 	}
 
-	ephemeralID, err := uuid.NewV4()
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate ephemeral ID: %w", err)
-	}
+	ephemeralID := uuid.NewV4()
 
 	exporter, err := apmotel.NewGatherer()
 	if err != nil {
@@ -235,11 +232,8 @@ func (b *Beat) loadMeta(metaPath string) error {
 		b.Info.FirstStart = b.Info.StartTime
 		rewrite = true
 	}
-	if b.Info.ID == uuid.Nil {
-		id, err := uuid.NewV4()
-		if err != nil {
-			return err
-		}
+	if b.Info.ID == uuid.Nil() {
+		id := uuid.NewV4()
 		b.Info.ID = id
 		rewrite = true
 	}
