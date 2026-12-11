@@ -168,6 +168,20 @@ jobs:
           terraform_version: 1.10.2
           terraform_wrapper: false
 
+      # Hash pinned to terraform 1.10.2 linux_amd64, captured independently from
+      # HashiCorp's SHA256SUMS on 2026-12-11 for the HCSEC-2026-64 response.
+      # Update by hand (fresh independent capture) whenever terraform_version changes.
+      - name: Verify terraform binary checksum
+        run: |
+          EXPECTED_SHA256="a3f39507416f48c46b20cf09caeaa50b0f20f74af2b82d1337ca1cd83fc8404a"
+          TERRAFORM_BIN="$(command -v terraform)"
+          ACTUAL_SHA256="$(sha256sum "$TERRAFORM_BIN" | awk '{print $1}')"
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::terraform binary checksum mismatch: expected $EXPECTED_SHA256, got $ACTUAL_SHA256 (binary: $TERRAFORM_BIN)"
+            exit 1
+          fi
+          echo "terraform binary checksum verified: $ACTUAL_SHA256"
+
       - name: Init terraform module
         id: init
         run: make init
