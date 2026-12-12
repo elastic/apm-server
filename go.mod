@@ -1,6 +1,6 @@
 module github.com/elastic/apm-server
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/KimMachineGun/automemlimit v1.0.2
