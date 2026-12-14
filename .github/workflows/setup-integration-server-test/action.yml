@@ -8,9 +8,6 @@ runs:
     - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
       with:
         terraform_version: "${{ env.TERRAFORM_VERSION }}"
-<<<<<<< HEAD
-    - uses: actions/setup-go@v6
-=======
     # Hash pinned to terraform 1.10.2 linux_amd64, captured independently from
     # HashiCorp's SHA256SUMS on 2026-12-11 for the HCSEC-2026-64 response.
     # Update by hand (fresh independent capture) whenever TERRAFORM_VERSION changes.
@@ -33,8 +30,7 @@ runs:
           exit 1
         fi
         echo "terraform binary checksum verified: $ACTUAL_SHA256"
-    - uses: actions/setup-go@v7
->>>>>>> 9200ada (ci: pin terraform version and google provider (HCSEC-2026-64) (#22660))
+    - uses: actions/setup-go@v6
       with:
         go-version-file: 'integrationservertest/go.mod'
         cache: false
