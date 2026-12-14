@@ -55,8 +55,23 @@ jobs:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
-          terraform_version: ~1.10.0
+          terraform_version: 1.10.2
           terraform_wrapper: false
+      # Hash pinned to terraform 1.10.2 linux_amd64, captured independently from
+      # HashiCorp's SHA256SUMS on 2026-12-11 for the HCSEC-2026-64 response.
+      # Update by hand (fresh independent capture) whenever terraform_version changes.
+      - name: Verify terraform binary checksum
+        shell: bash
+        run: |
+          EXPECTED_SHA256="a3f39507416f48c46b20cf09caeaa50b0f20f74af2b82d1337ca1cd83fc8404a"
+          TERRAFORM_BIN="$(command -v terraform)"
+          [ -x "$TERRAFORM_BIN" ] || { echo "::error::terraform binary not found"; exit 1; }
+          ACTUAL_SHA256="$(sha256sum "$TERRAFORM_BIN" | awk '{print $1}')"
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::terraform binary checksum mismatch: expected $EXPECTED_SHA256, got $ACTUAL_SHA256 (binary: $TERRAFORM_BIN)"
+            exit 1
+          fi
+          echo "terraform binary checksum verified: $ACTUAL_SHA256"
       - name: Setup cluster env
         uses: ./.github/workflows/setup-cluster-env
       - uses: elastic/oblt-actions/aws/auth@v1
