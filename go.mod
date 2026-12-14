@@ -279,3 +279,5 @@ tool (
 	golang.org/x/tools/cmd/goimports
 	honnef.co/go/tools/cmd/staticcheck
 )
+
+replace github.com/json-iterator/go => github.com/carsonip/json-iterator-go v0.0.0-20261214153331-5eec045376cb
