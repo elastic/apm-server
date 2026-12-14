@@ -24,6 +24,12 @@ To check for security updates, go to [Security announcements for the Elastic sta
 % ### Fixes [apm-next-fixes]
 % * 1 sentence describing the change. ([#PR number](https://github.com/elastic/apm-server/pull/PR number))
 
+## 9.5.8 [apm-9.5.8-release-notes]
+
+### Fixes [apm-9.5.8-fixes]
+
+* Scope cached API key authorization results to the full credential. ([#22575](https://github.com/elastic/apm-server/pull/22575))
+
 ## 9.4.3 [apm-9.4.3-release-notes]
 
 _No new features, enhancements, or fixes._
