@@ -6,13 +6,18 @@ APM Server can be built using `make apm-server`, which will build the apm-server
 
 `make apm-server` will build using the same flags as used in distributed artifacts, which includes stripping
 debug symbols. If you wish to run APM Server under a debugger such as [`delve`](https://github.com/go-delve/delve),
-you should build APM Server directly: `go build -o apm-server ./x-pack/apm-server`.
+you should build APM Server directly: `go build -tags=http2legacy -o apm-server ./x-pack/apm-server`.
+
+### Build tags
+
+`http2legacy` keeps the pre-Go 1.27 `golang.org/x/net/http2` behavior, which APM Server depends on until
+[golang/go#82945](https://github.com/golang/go/issues/82945) is resolved.
 
 ## Automated Testing
 
 ### Quick Overview
 
-To run the unit tests, you can use `make test` or simply `go test ./...`. The unit tests do not require any external services.
+To run the unit tests, you can use `make test` or `go test -tags=http2legacy ./...`. The unit tests do not require any external services.
 
 The APM Server "system tests" run the APM Server in various scenarios, with the Elastic Stack running inside Docker containers.
 To run the system tests locally, you can run `go test` inside the systemtest directory.
