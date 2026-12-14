@@ -11,7 +11,7 @@ metadata:
 
 spec:
   type: tool
-  owner: group:obs-ds-intake-services
+  owner: group:managed-inputs
   lifecycle: production
 
 ---
@@ -26,7 +26,7 @@ metadata:
 
 spec:
   type: buildkite-pipeline
-  owner: group:obs-ds-intake-services
+  owner: group:managed-inputs
   system: buildkite
   implementation:
     apiVersion: buildkite.elastic.dev/v1
@@ -45,7 +45,7 @@ spec:
       cancel_intermediate_builds: false
       skip_intermediate_builds: false
       teams:
-        obs-ds-intake-services: {}
+        managed-inputs: {}
         observablt-robots: {}
         everyone:
           access_level: READ_ONLY
