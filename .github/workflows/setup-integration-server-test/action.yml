@@ -8,6 +8,28 @@ runs:
     - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
       with:
         terraform_version: "${{ env.TERRAFORM_VERSION }}"
+    # Hash pinned to terraform 1.10.2 linux_amd64, captured independently from
+    # HashiCorp's SHA256SUMS on 2026-12-11 for the HCSEC-2026-64 response.
+    # Update by hand (fresh independent capture) whenever TERRAFORM_VERSION changes.
+    # terraform_wrapper isn't disabled here, so the real binary is renamed to
+    # terraform-bin under TERRAFORM_CLI_PATH; fall back to the wrapper's location
+    # only if that var isn't set.
+    - name: Verify terraform binary checksum
+      shell: bash
+      run: |
+        EXPECTED_SHA256="a3f39507416f48c46b20cf09caeaa50b0f20f74af2b82d1337ca1cd83fc8404a"
+        if [ -n "${TERRAFORM_CLI_PATH:-}" ] && [ -f "${TERRAFORM_CLI_PATH}/terraform-bin" ]; then
+          TERRAFORM_BIN="${TERRAFORM_CLI_PATH}/terraform-bin"
+        else
+          TERRAFORM_BIN="$(command -v terraform)"
+        fi
+        [ -x "$TERRAFORM_BIN" ] || { echo "::error::terraform binary not found"; exit 1; }
+        ACTUAL_SHA256="$(sha256sum "$TERRAFORM_BIN" | awk '{print $1}')"
+        if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+          echo "::error::terraform binary checksum mismatch: expected $EXPECTED_SHA256, got $ACTUAL_SHA256 (binary: $TERRAFORM_BIN)"
+          exit 1
+        fi
+        echo "terraform binary checksum verified: $ACTUAL_SHA256"
     - uses: actions/setup-go@v7
       with:
         go-version-file: 'integrationservertest/go.mod'
