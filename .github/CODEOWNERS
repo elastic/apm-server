@@ -1,6 +1,3 @@
-<<<<<<< HEAD
-* @elastic/obs-ds-intake-services
-=======
 # Default owner
 * @elastic/obs-ds-intake-services @elastic/managed-inputs
 
@@ -9,4 +6,3 @@
 
 # Agentic workflow client triggers (elastic/oblt-aw distribution)
 /.github/workflows/trigger-obs-aw-* @elastic/observablt-ci
->>>>>>> 98da726 (Update CODEOWNERS to include new owners (#22661))
