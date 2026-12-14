@@ -55,10 +55,6 @@ jobs:
         with:
           terraform_version: 1.10.2
           terraform_wrapper: false
-<<<<<<< HEAD
-      - name: Get version
-        run: echo "VERSION=$(make get-version)" >> "${GITHUB_ENV}"
-=======
       # Hash pinned to terraform 1.10.2 linux_amd64, captured independently from
       # HashiCorp's SHA256SUMS on 2026-12-11 for the HCSEC-2026-64 response.
       # Update by hand (fresh independent capture) whenever terraform_version changes.
@@ -74,7 +70,8 @@ jobs:
             exit 1
           fi
           echo "terraform binary checksum verified: $ACTUAL_SHA256"
->>>>>>> 9200ada (ci: pin terraform version and google provider (HCSEC-2026-64) (#22660))
+      - name: Get version
+        run: echo "VERSION=$(make get-version)" >> "${GITHUB_ENV}"
       - name: Setup cluster env
         uses: ./.github/workflows/setup-cluster-env
 
