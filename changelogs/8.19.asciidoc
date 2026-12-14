@@ -1,5 +1,6 @@
 [[apm-release-notes-8.19]]
 == APM version 8.19
+* <<apm-release-notes-8.19.27>>
 * <<apm-release-notes-8.19.26>>
 * <<apm-release-notes-8.19.25>>
 * <<apm-release-notes-8.19.24>>
@@ -27,6 +28,24 @@
 * <<apm-release-notes-8.19.2>>
 * <<apm-release-notes-8.19.1>>
 * <<apm-release-notes-8.19.0>>
+
+[float]
+[[apm-release-notes-8.19.27]]
+=== APM version 8.19.27
+
+https://github.com/elastic/apm-server/compare/v8.19.26\...v8.19.27[View commits]
+
+[float]
+==== Added
+
+- Support the OpenTelemetry `db.system.name` attribute to classify OTLP database spans. https://github.com/elastic/apm-data/pull/649[apm-data#649]
+
+[float]
+==== Bug fixes
+
+- Scope cached API key authorization results to the full credential. {pull}22577[22577]
+- Track Elasticsearch bulk retry counts per document so one document does not inherit another document's retry count. https://github.com/elastic/go-docappender/pull/333[go-docappender#333]
+- Reject malformed Elasticsearch bulk responses instead of treating them as successful. https://github.com/elastic/go-docappender/pull/334[go-docappender#334]
 
 [float]
 [[apm-release-notes-8.19.26]]
