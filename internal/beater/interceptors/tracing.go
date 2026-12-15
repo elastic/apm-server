@@ -20,6 +20,7 @@ package interceptors
 import (
 	"context"
 
+	"go.opentelemetry.io/otel/attribute"
 	otelcodes "go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
@@ -35,7 +36,14 @@ func Tracing(tp trace.TracerProvider) grpc.UnaryServerInterceptor {
 		info *grpc.UnaryServerInfo,
 		handler grpc.UnaryHandler,
 	) (any, error) {
-		ctx, span := tracer.Start(ctx, info.FullMethod, trace.WithSpanKind(trace.SpanKindServer))
+		ctx, span := tracer.Start(
+			ctx,
+			info.FullMethod,
+			trace.WithSpanKind(trace.SpanKindServer),
+			// rpc.system identifies the span as RPC, so it is recorded as a
+			// "request" transaction, consistent with other gRPC and HTTP requests.
+			trace.WithAttributes(attribute.String("rpc.system", "grpc")),
+		)
 		defer span.End()
 
 		resp, err := handler(ctx, req)
