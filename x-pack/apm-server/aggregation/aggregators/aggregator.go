@@ -657,53 +657,41 @@ func (a *Aggregator) processHarvest(
 	return hs, nil
 }
 
-var (
-	nopLogger = zap.NewNop()
+var nopLogger = zap.NewNop()
 
+const (
 	// TODO(carsonip): Update this log message when global labels implementation changes
-	serviceGroupLimitReachedMessage = fmt.Sprintf(""+
-		"Service limit reached, new metric documents will be grouped under a dedicated "+
-		"overflow bucket identified by service name '%s'. "+
-		"If you are sending global labels that are request-specific (e.g. client IP), it may cause "+
-		"high cardinality and lead to exhaustion of services.",
-		overflowBucketName,
-	)
+	serviceGroupLimitReachedMessage = "" +
+		"Service limit reached, new metric documents will be grouped under a dedicated " +
+		"overflow bucket identified by service name '" + overflowBucketName + "'. " +
+		"If you are sending global labels that are request-specific (e.g. client IP), it may cause " +
+		"high cardinality and lead to exhaustion of services."
 
 	transactionGroupLimitReachedMessage = "" +
 		"Transaction group per service limit reached, " + transactionGroupLimitReachedSuffix
 	overallTransactionGroupLimitReachedMessage = "" +
 		"Overall transaction group limit reached, " + transactionGroupLimitReachedSuffix
-	transactionGroupLimitReachedSuffix = fmt.Sprintf(""+
-		"new metric documents will be grouped under a dedicated bucket identified by transaction name '%s'. "+
-		"This is typically caused by ineffective transaction grouping, "+
-		"e.g. by creating many unique transaction names. "+
-		"If you are using an agent with 'use_path_as_transaction_name' enabled, it may cause "+
-		"high cardinality. If your agent supports the 'transaction_name_groups' option, setting "+
-		"that configuration option appropriately, may lead to better results.",
-		overflowBucketName,
-	)
+	transactionGroupLimitReachedSuffix = "" +
+		"new metric documents will be grouped under a dedicated bucket identified by transaction name '" + overflowBucketName + "'. " +
+		"This is typically caused by ineffective transaction grouping, " +
+		"e.g. by creating many unique transaction names. " +
+		"If you are using an agent with 'use_path_as_transaction_name' enabled, it may cause " +
+		"high cardinality. If your agent supports the 'transaction_name_groups' option, setting " +
+		"that configuration option appropriately, may lead to better results."
 
-	serviceTransactionGroupLimitReachedMessage = fmt.Sprintf(""+
-		"Service transaction group per service limit reached, new metric documents will be grouped "+
-		"under a dedicated bucket identified by transaction type '%s'.",
-		overflowBucketName,
-	)
-	overallServiceTransactionGroupLimitReachedMessage = fmt.Sprintf(""+
-		"Overall service transaction group limit reached, new metric documents will be grouped "+
-		"under a dedicated bucket identified by transaction type '%s'.",
-		overflowBucketName,
-	)
+	serviceTransactionGroupLimitReachedMessage = "" +
+		"Service transaction group per service limit reached, new metric documents will be grouped " +
+		"under a dedicated bucket identified by transaction type '" + overflowBucketName + "'."
+	overallServiceTransactionGroupLimitReachedMessage = "" +
+		"Overall service transaction group limit reached, new metric documents will be grouped " +
+		"under a dedicated bucket identified by transaction type '" + overflowBucketName + "'."
 
-	spanGroupLimitReachedMessage = fmt.Sprintf(""+
-		"Span group per service limit reached, new metric documents will be grouped "+
-		"under a dedicated bucket identified by service target name '%s'.",
-		overflowBucketName,
-	)
-	overallSpanGroupLimitReachedMessage = fmt.Sprintf(""+
-		"Overall span group limit reached, new metric documents will be grouped "+
-		"under a dedicated bucket identified by service target name '%s'.",
-		overflowBucketName,
-	)
+	spanGroupLimitReachedMessage = "" +
+		"Span group per service limit reached, new metric documents will be grouped " +
+		"under a dedicated bucket identified by service target name '" + overflowBucketName + "'."
+	overallSpanGroupLimitReachedMessage = "" +
+		"Overall span group limit reached, new metric documents will be grouped " +
+		"under a dedicated bucket identified by service target name '" + overflowBucketName + "'."
 )
 
 type harvestStats struct {
