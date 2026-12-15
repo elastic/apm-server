@@ -81,6 +81,11 @@ type Config struct {
 func NewConfig(ucfg *config.C, outputESCfg *config.C, logger *logp.Logger) (*Config, error) {
 	logger = logger.Named(logs.Config)
 	c := DefaultConfig()
+	if ucfg == nil {
+		// No apm-server section was configured; use an empty config so
+		// that defaults apply instead of panicking in Unpack.
+		ucfg = config.NewConfig()
+	}
 	if err := ucfg.Unpack(c); err != nil {
 		return nil, fmt.Errorf("error processing configuration: %w", err)
 	}

@@ -771,3 +771,11 @@ func ignoreUnexported() cmp.Option {
 		return !token.IsExported(field.Name())
 	}, cmp.Ignore())
 }
+
+func TestNewConfig_NilConfig(t *testing.T) {
+	// Without an apm-server section, the caller passes a nil *config.C.
+	// NewConfig must fall back to defaults rather than panic.
+	cfg, err := NewConfig(nil, nil, logptest.NewTestingLogger(t, ""))
+	require.NoError(t, err)
+	require.NotNil(t, cfg)
+}
