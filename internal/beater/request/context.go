@@ -18,8 +18,7 @@
 package request
 
 import (
-	"compress/gzip"
-	"compress/zlib"
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +27,9 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/klauspost/compress/gzip"
+	"github.com/klauspost/compress/zlib"
 
 	"github.com/elastic/beats/v7/pkg/logp"
 
@@ -60,6 +62,7 @@ type Context struct {
 	countingReadCloser          countingReadCloser
 	gzipReader                  *gzip.Reader
 	zlibReader                  zlibReadCloseResetter
+	zlibBufReader               *bufio.Reader
 
 	Request        *http.Request
 	Logger         *logp.Logger
@@ -131,14 +134,19 @@ func (c *Context) Reset(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if c.zlibBufReader != nil {
+		c.zlibBufReader.Reset(nil)
+	}
+
 	*c = Context{
 		Logger:         nil,
 		Authentication: auth.AuthenticationDetails{},
 		ResponseWriter: w,
 
 		// Reuse gzip and zlib reader buffers.
-		gzipReader: c.gzipReader,
-		zlibReader: c.zlibReader,
+		gzipReader:    c.gzipReader,
+		zlibReader:    c.zlibReader,
+		zlibBufReader: c.zlibBufReader,
 	}
 	c.Result.Reset()
 
@@ -317,13 +325,21 @@ func (c *Context) decodeRequestBody() error {
 }
 
 func (c *Context) resetZlib(r io.Reader) (io.ReadCloser, error) {
+	// klauspost/compress/zlib allocates a new bufio.Reader on Reset unless r
+	// implements flate.Reader (io.Reader + io.ByteReader). Reusing a single
+	// bufio.Reader avoids a 4 KiB allocation per deflate request.
+	if c.zlibBufReader == nil {
+		c.zlibBufReader = bufio.NewReader(r)
+	} else {
+		c.zlibBufReader.Reset(r)
+	}
 	if c.zlibReader == nil {
-		zr, err := zlib.NewReader(r)
+		zr, err := zlib.NewReader(c.zlibBufReader)
 		if err != nil {
 			return nil, err
 		}
 		c.zlibReader = zr.(zlibReadCloseResetter)
-	} else if err := c.zlibReader.Reset(r, nil); err != nil {
+	} else if err := c.zlibReader.Reset(c.zlibBufReader, nil); err != nil {
 		return nil, err
 	}
 	return c.zlibReader, nil
