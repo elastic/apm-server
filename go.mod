@@ -22,7 +22,7 @@ require (
 	github.com/gofrs/flock v0.13.0
 	github.com/gofrs/uuid/v5 v5.5.1
 	github.com/google/go-cmp v0.7.0
-	github.com/klauspost/compress v1.20.3
+	github.com/klauspost/compress v1.20.5
 	github.com/libp2p/go-reuseport v0.4.0
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10
 	github.com/ryanuber/go-glob v1.0.0
@@ -279,3 +279,11 @@ tool (
 	golang.org/x/tools/cmd/goimports
 	honnef.co/go/tools/cmd/staticcheck
 )
+
+replace github.com/elastic/apm-data => github.com/elastic/apm-data v1.23.1-0.20261215205346-d5e0b3b08df6
+
+replace github.com/elastic/go-docappender/v2 => github.com/elastic/go-docappender/v2 v2.16.1-0.20261215204943-8270d81a5a31
+
+replace github.com/json-iterator/go => github.com/carsonip/json-iterator-go v0.0.0-20261214153331-5eec045376cb
+
+replace go.elastic.co/fastjson => go.elastic.co/fastjson v1.5.2-0.20261215175859-67180a587267
