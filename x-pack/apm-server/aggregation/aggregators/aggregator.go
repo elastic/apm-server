@@ -45,14 +45,22 @@ var (
 // same processing time bucket and thereafter the processing time
 // bucket is advanced in factors of aggregation interval.
 type Aggregator struct {
-	db           *pebble.DB
-	writeOptions *pebble.WriteOptions
-	cfg          config
+	db                   *pebble.DB
+	writeOptions         *pebble.WriteOptions
+	cfg                  config
+	commitThresholdBytes int
 
 	mu             sync.Mutex
 	processingTime time.Time
 	batch          *pebble.Batch
-	cachedEvents   cachedEventsMap
+	// commitWG tracks in-flight detached Pebble batch commits belonging to the
+	// current harvest epoch. Callers must call commitWG.Add(1) while holding
+	// a.mu before detaching a.batch. Run() and Close() rotate commitWG under
+	// a.mu before calling Wait() on the previous WaitGroup so that no new
+	// Add(1) can race with Wait() and every detached commit from an earlier
+	// bucket completes before NewSnapshot() or db.Close().
+	commitWG     *sync.WaitGroup
+	cachedEvents cachedEventsMap
 
 	closed     chan struct{}
 	runStopped chan struct{}
@@ -106,12 +114,14 @@ func New(opts ...Option) (*Aggregator, error) {
 	}
 
 	return &Aggregator{
-		db:             pb,
-		writeOptions:   writeOptions,
-		cfg:            cfg,
-		processingTime: time.Now().Truncate(cfg.AggregationIntervals[0]),
-		closed:         make(chan struct{}),
-		metrics:        metrics,
+		db:                   pb,
+		writeOptions:         writeOptions,
+		cfg:                  cfg,
+		commitThresholdBytes: dbCommitThresholdBytes,
+		processingTime:       time.Now().Truncate(cfg.AggregationIntervals[0]),
+		commitWG:             new(sync.WaitGroup),
+		closed:               make(chan struct{}),
+		metrics:              metrics,
 	}, nil
 }
 
@@ -131,30 +141,40 @@ func (a *Aggregator) AggregateBatch(
 	default:
 	}
 
-	cmIDAttrs := a.cfg.CombinedMetricsIDToKVs(id)
 	records, errs := a.preAggregateBatch(id, b)
 
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	var (
+		successBytes, failBytes int64
+		firstDetached           detachedCommit
+		extraDetached           []detachedCommit
+	)
 
+	a.mu.Lock()
 	select {
 	case <-ctx.Done():
+		a.mu.Unlock()
 		return ctx.Err()
 	case <-a.closed:
+		a.mu.Unlock()
 		return ErrAggregatorClosed
 	default:
 	}
 
-	var successBytes, failBytes int64
 	cmk := CombinedMetricsKey{ID: id}
 	for _, rec := range records {
 		cmk.Interval = rec.interval
 		cmk.ProcessingTime = a.processingTime.Truncate(rec.interval)
 		cmk.PartitionID = rec.partitionID
-		bytesIn, err := a.aggregateEncoded(cmk, rec.data)
+		bytesIn, detached, err := a.aggregateEncoded(cmk, rec.data)
 		if err != nil {
 			errs = append(errs, err)
 			failBytes += int64(bytesIn)
+		} else if detached.batch != nil {
+			if firstDetached.batch == nil {
+				firstDetached = detached
+			} else {
+				extraDetached = append(extraDetached, detached)
+			}
 		} else {
 			successBytes += int64(bytesIn)
 		}
@@ -162,7 +182,26 @@ func (a *Aggregator) AggregateBatch(
 	for _, ivl := range a.cfg.AggregationIntervals {
 		a.cachedEvents.add(ivl, id, float64(len(*b)))
 	}
+	a.mu.Unlock()
 
+	if firstDetached.batch != nil {
+		if err := a.commitDetachedBatch(firstDetached.batch, firstDetached.wg); err != nil {
+			errs = append(errs, err)
+			failBytes += int64(firstDetached.bytesIn)
+		} else {
+			successBytes += int64(firstDetached.bytesIn)
+		}
+		for _, dc := range extraDetached {
+			if err := a.commitDetachedBatch(dc.batch, dc.wg); err != nil {
+				errs = append(errs, err)
+				failBytes += int64(dc.bytesIn)
+			} else {
+				successBytes += int64(dc.bytesIn)
+			}
+		}
+	}
+
+	cmIDAttrs := a.cfg.CombinedMetricsIDToKVs(id)
 	var err error
 	if len(errs) > 0 {
 		a.metrics.BytesProcessed.Add(context.Background(), failBytes, metric.WithAttributeSet(
@@ -174,6 +213,12 @@ func (a *Aggregator) AggregateBatch(
 		attribute.NewSet(append(cmIDAttrs, telemetry.WithSuccess())...),
 	))
 	return err
+}
+
+type detachedCommit struct {
+	batch   *pebble.Batch
+	wg      *sync.WaitGroup
+	bytesIn int
 }
 
 type preAggregatedRecord struct {
@@ -317,17 +362,20 @@ func (a *Aggregator) AggregateCombinedMetrics(
 	defer span.End()
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
 
 	select {
 	case <-ctx.Done():
+		a.mu.Unlock()
 		return ctx.Err()
 	case <-a.closed:
+		a.mu.Unlock()
 		return ErrAggregatorClosed
 	default:
 	}
 
 	if cmk.ProcessingTime.Before(a.processingTime.Add(-a.cfg.Lookback)) {
+		currentProcessingTime := a.processingTime
+		a.mu.Unlock()
 		a.metrics.EventsProcessed.Add(
 			context.Background(), cm.EventsTotal,
 			metric.WithAttributeSet(attribute.NewSet(
@@ -340,13 +388,22 @@ func (a *Aggregator) AggregateCombinedMetrics(
 		a.cfg.Logger.Warn(
 			"received expired combined metrics, dropping silently",
 			zap.Time("received_processing_time", cmk.ProcessingTime),
-			zap.Time("current_processing_time", a.processingTime),
+			zap.Time("current_processing_time", currentProcessingTime),
 		)
 		return nil
 	}
 
+	bytesIn, detached, err := a.aggregate(ctx, cmk, cm)
+	a.cachedEvents.add(cmk.Interval, cmk.ID, cm.EventsTotal)
+	a.mu.Unlock()
+
+	if detached.batch != nil {
+		if commitErr := a.commitDetachedBatch(detached.batch, detached.wg); commitErr != nil {
+			err = errors.Join(err, commitErr)
+		}
+	}
+
 	var attrSetOpt metric.MeasurementOption
-	bytesIn, err := a.aggregate(ctx, cmk, cm)
 	if err != nil {
 		attrSetOpt = metric.WithAttributeSet(
 			attribute.NewSet(append(cmIDAttrs, telemetry.WithFailure())...),
@@ -358,7 +415,6 @@ func (a *Aggregator) AggregateCombinedMetrics(
 	}
 
 	span.SetAttributes(attribute.Int("bytes_ingested", bytesIn))
-	a.cachedEvents.add(cmk.Interval, cmk.ID, cm.EventsTotal)
 	a.metrics.BytesProcessed.Add(context.Background(), int64(bytesIn), attrSetOpt)
 	return err
 }
@@ -390,13 +446,21 @@ func (a *Aggregator) Run(ctx context.Context) error {
 		}
 
 		a.mu.Lock()
+		select {
+		case <-a.closed:
+			a.mu.Unlock()
+			return ErrAggregatorClosed
+		default:
+		}
 		batch := a.batch
 		a.batch = nil
+		prevCommitWG := a.commitWG
+		a.commitWG = new(sync.WaitGroup)
 		a.processingTime = to
 		cachedEventsStats := a.cachedEvents.loadAndDelete(to)
 		a.mu.Unlock()
 
-		if err := a.commitAndHarvest(ctx, batch, to, cachedEventsStats); err != nil {
+		if err := a.commitAndHarvest(ctx, batch, prevCommitWG, to, cachedEventsStats); err != nil {
 			a.cfg.Logger.Warn("failed to commit and harvest metrics", zap.Error(err))
 		}
 		to = to.Add(a.cfg.AggregationIntervals[0])
@@ -414,23 +478,37 @@ func (a *Aggregator) Close(ctx context.Context) error {
 	defer span.End()
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
-
 	select {
 	case <-a.closed:
 	default:
 		a.cfg.Logger.Info("stopping aggregator")
 		close(a.closed)
 	}
-	if a.runStopped != nil {
+	runStopped := a.runStopped
+	a.mu.Unlock()
+
+	if runStopped != nil {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("context cancelled while waiting for run to complete: %w", ctx.Err())
-		case <-a.runStopped:
+		case <-runStopped:
 		}
 	}
 
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
 	if a.db != nil {
+		// Wait for all in-flight detached batch commits before running the
+		// final harvest and closing Pebble. Waiting while holding a.mu is
+		// deadlock-free because detached committers only call batch.Commit,
+		// batch.Close, and wg.Done without ever re-acquiring a.mu, and a.closed
+		// + a.mu prevent any new commitWG.Add(1) calls.
+		pendingCommitWG := a.commitWG
+		a.commitWG = new(sync.WaitGroup)
+		if pendingCommitWG != nil {
+			pendingCommitWG.Wait()
+		}
 		a.cfg.Logger.Info("running final aggregation")
 		if a.batch != nil {
 			if err := a.batch.Commit(a.writeOptions); err != nil {
@@ -476,12 +554,44 @@ func (a *Aggregator) Close(ctx context.Context) error {
 	return nil
 }
 
+// detachBatchLocked detaches a.batch for commit outside a.mu when its size
+// reaches a.commitThresholdBytes. Must be called while holding a.mu.
+func (a *Aggregator) detachBatchLocked(bytesIn int) detachedCommit {
+	if a.batch.Len() < a.commitThresholdBytes {
+		return detachedCommit{}
+	}
+	dc := detachedCommit{
+		batch:   a.batch,
+		wg:      a.commitWG,
+		bytesIn: bytesIn,
+	}
+	dc.wg.Add(1)
+	a.batch = nil
+	return dc
+}
+
+// commitDetachedBatch commits and closes a detached Pebble batch outside a.mu
+// and marks its WaitGroup entry done. It never acquires a.mu.
+func (a *Aggregator) commitDetachedBatch(batch *pebble.Batch, wg *sync.WaitGroup) error {
+	defer wg.Done()
+	var errs []error
+	if err := batch.Commit(a.writeOptions); err != nil {
+		errs = append(errs, fmt.Errorf("failed to commit pebble batch: %w", err))
+	}
+	if err := batch.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("failed to close pebble batch: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
 // aggregateEncoded writes pre-marshaled combined metrics for a given key to
-// the active pebble batch and returns the number of bytes ingested.
+// the active pebble batch and returns the number of bytes ingested along with
+// a detached batch to commit outside a.mu if the commit threshold was reached.
+// Must be called while holding a.mu.
 func (a *Aggregator) aggregateEncoded(
 	cmk CombinedMetricsKey,
 	data []byte,
-) (int, error) {
+) (int, detachedCommit, error) {
 	if a.batch == nil {
 		// Batch is backed by a sync pool. After each commit we will release the batch
 		// back to the pool by calling Batch#Close and subsequently acquire a new batch.
@@ -490,33 +600,25 @@ func (a *Aggregator) aggregateEncoded(
 
 	op := a.batch.MergeDeferred(cmk.SizeBinary(), len(data))
 	if err := cmk.MarshalBinaryToSizedBuffer(op.Key); err != nil {
-		return 0, fmt.Errorf("failed to marshal combined metrics key: %w", err)
+		return 0, detachedCommit{}, fmt.Errorf("failed to marshal combined metrics key: %w", err)
 	}
 	copy(op.Value, data)
 	if err := op.Finish(); err != nil {
-		return 0, fmt.Errorf("failed to finalize merge operation: %w", err)
+		return 0, detachedCommit{}, fmt.Errorf("failed to finalize merge operation: %w", err)
 	}
 
 	bytesIn := len(data)
-	if a.batch.Len() >= dbCommitThresholdBytes {
-		if err := a.batch.Commit(a.writeOptions); err != nil {
-			return bytesIn, fmt.Errorf("failed to commit pebble batch: %w", err)
-		}
-		if err := a.batch.Close(); err != nil {
-			return bytesIn, fmt.Errorf("failed to close pebble batch: %w", err)
-		}
-		a.batch = nil
-	}
-	return bytesIn, nil
+	return bytesIn, a.detachBatchLocked(bytesIn), nil
 }
 
 // aggregate aggregates combined metrics for a given key and returns
-// number of bytes ingested along with the error, if any.
+// number of bytes ingested along with a detached batch to commit outside a.mu
+// if the commit threshold was reached. Must be called while holding a.mu.
 func (a *Aggregator) aggregate(
 	ctx context.Context,
 	cmk CombinedMetricsKey,
 	cm *aggregationpb.CombinedMetrics,
-) (int, error) {
+) (int, detachedCommit, error) {
 	if a.batch == nil {
 		// Batch is backed by a sync pool. After each commit we will release the batch
 		// back to the pool by calling Batch#Close and subsequently acquire a new batch.
@@ -525,36 +627,34 @@ func (a *Aggregator) aggregate(
 
 	op := a.batch.MergeDeferred(cmk.SizeBinary(), cm.SizeVT())
 	if err := cmk.MarshalBinaryToSizedBuffer(op.Key); err != nil {
-		return 0, fmt.Errorf("failed to marshal combined metrics key: %w", err)
+		return 0, detachedCommit{}, fmt.Errorf("failed to marshal combined metrics key: %w", err)
 	}
 	if _, err := cm.MarshalToSizedBufferVT(op.Value); err != nil {
-		return 0, fmt.Errorf("failed to marshal combined metrics: %w", err)
+		return 0, detachedCommit{}, fmt.Errorf("failed to marshal combined metrics: %w", err)
 	}
 	if err := op.Finish(); err != nil {
-		return 0, fmt.Errorf("failed to finalize merge operation: %w", err)
+		return 0, detachedCommit{}, fmt.Errorf("failed to finalize merge operation: %w", err)
 	}
 
 	bytesIn := cm.SizeVT()
-	if a.batch.Len() >= dbCommitThresholdBytes {
-		if err := a.batch.Commit(a.writeOptions); err != nil {
-			return bytesIn, fmt.Errorf("failed to commit pebble batch: %w", err)
-		}
-		if err := a.batch.Close(); err != nil {
-			return bytesIn, fmt.Errorf("failed to close pebble batch: %w", err)
-		}
-		a.batch = nil
-	}
-	return bytesIn, nil
+	return bytesIn, a.detachBatchLocked(bytesIn), nil
 }
 
 func (a *Aggregator) commitAndHarvest(
 	ctx context.Context,
 	batch *pebble.Batch,
+	prevCommitWG *sync.WaitGroup,
 	to time.Time,
 	cachedEventsStats map[time.Duration]map[[16]byte]float64,
 ) error {
 	ctx, span := a.cfg.Tracer.Start(ctx, "commitAndHarvest")
 	defer span.End()
+
+	// Wait for all detached batch commits from before this harvest boundary
+	// to finish committing to Pebble before creating the harvest snapshot.
+	if prevCommitWG != nil {
+		prevCommitWG.Wait()
+	}
 
 	var errs []error
 	if batch != nil {

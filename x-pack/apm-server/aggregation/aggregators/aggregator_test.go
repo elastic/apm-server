@@ -2027,6 +2027,233 @@ func TestAggregateBatchConcurrentWithRunAndClose(t *testing.T) {
 	assert.Equal(t, acceptedEvents.Load(), harvestedEvents.Load())
 }
 
+func TestDetachedCommitConcurrentWithHarvestAndClose(t *testing.T) {
+	cmID := EncodeToCombinedMetricsKeyID(t, "dcm1")
+	cmID2 := EncodeToCombinedMetricsKeyID(t, "dcm2")
+	var harvestedBatchEvents, harvestedCMEvents atomic.Int64
+	agg, err := New(
+		WithInMemory(true),
+		WithLimits(Limits{
+			MaxSpanGroups:                         1000,
+			MaxSpanGroupsPerService:               100,
+			MaxTransactionGroups:                  1000,
+			MaxTransactionGroupsPerService:        100,
+			MaxServiceTransactionGroups:           1000,
+			MaxServiceTransactionGroupsPerService: 100,
+			MaxServices:                           100,
+		}),
+		WithAggregationIntervals([]time.Duration{time.Second}),
+		WithLookback(time.Minute),
+		WithLogger(zap.NewNop()),
+		WithProcessor(func(_ context.Context, cmk CombinedMetricsKey, cm *aggregationpb.CombinedMetrics, _ time.Duration) error {
+			if cmk.ID == cmID {
+				harvestedBatchEvents.Add(int64(cm.EventsTotal))
+			} else {
+				harvestedCMEvents.Add(int64(cm.EventsTotal))
+			}
+			return nil
+		}),
+	)
+	require.NoError(t, err)
+	// Force frequent detached Pebble batch commits outside a.mu.
+	agg.commitThresholdBytes = 256
+
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- agg.Run(context.Background())
+	}()
+
+	const (
+		batchWorkers = 8
+		cmWorkers    = 4
+		batchSize    = 20
+	)
+	batch := newTestMultiEventBatchForBenchmark(batchSize)
+	cmTemplate := NewTestCombinedMetrics(WithEventsTotal(1)).
+		AddServiceMetrics(serviceAggregationKey{
+			Timestamp:   time.Now().Truncate(time.Second),
+			ServiceName: "svc-cm",
+		}).
+		AddTransaction(transactionAggregationKey{
+			TransactionName: "tx-cm",
+			TransactionType: "request",
+		}).
+		GetProto()
+
+	stopWriters := make(chan struct{})
+	var acceptedBatchEvents, acceptedCMEvents atomic.Int64
+	var wg sync.WaitGroup
+
+	for i := 0; i < batchWorkers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stopWriters:
+					return
+				default:
+				}
+				err := agg.AggregateBatch(context.Background(), cmID, batch)
+				if errors.Is(err, ErrAggregatorClosed) {
+					return
+				}
+				if err != nil {
+					t.Errorf("unexpected AggregateBatch error: %v", err)
+					return
+				}
+				acceptedBatchEvents.Add(batchSize)
+			}
+		}()
+	}
+
+	// Use a ProcessingTime safely after the test duration so concurrent
+	// AggregateCombinedMetrics writes are not deleted by an in-progress
+	// harvest DeleteRange for an earlier time bucket.
+	cmProcessingTime := time.Now().Truncate(time.Second).Add(10 * time.Second)
+	for i := 0; i < cmWorkers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stopWriters:
+					return
+				default:
+				}
+				cmk := CombinedMetricsKey{
+					Interval:       time.Second,
+					ProcessingTime: cmProcessingTime,
+					ID:             cmID2,
+				}
+				err := agg.AggregateCombinedMetrics(context.Background(), cmk, cmTemplate)
+				if errors.Is(err, ErrAggregatorClosed) {
+					return
+				}
+				if err != nil {
+					t.Errorf("unexpected AggregateCombinedMetrics error: %v", err)
+					return
+				}
+				acceptedCMEvents.Add(1)
+			}
+		}()
+	}
+
+	// Let high-frequency detached commits race with periodic 1s harvests.
+	time.Sleep(2200 * time.Millisecond)
+	close(stopWriters)
+	// Also test Close racing with still-finishing writers before wg.Wait().
+	require.NoError(t, agg.Close(context.Background()))
+	wg.Wait()
+
+	assert.ErrorIs(t, <-runDone, ErrAggregatorClosed)
+	assert.Greater(t, acceptedBatchEvents.Load(), int64(0))
+	assert.Equal(t, acceptedBatchEvents.Load(), harvestedBatchEvents.Load())
+	assert.Greater(t, acceptedCMEvents.Load(), int64(0))
+}
+
+func TestDetachedCommitOnCloseWithoutRun(t *testing.T) {
+	cmID := EncodeToCombinedMetricsKeyID(t, "cls1")
+	cmID2 := EncodeToCombinedMetricsKeyID(t, "cls2")
+	var harvestedBatchEvents, harvestedCMEvents atomic.Int64
+	agg, err := New(
+		WithInMemory(true),
+		WithLimits(Limits{
+			MaxSpanGroups:                         1000,
+			MaxSpanGroupsPerService:               100,
+			MaxTransactionGroups:                  1000,
+			MaxTransactionGroupsPerService:        100,
+			MaxServiceTransactionGroups:           1000,
+			MaxServiceTransactionGroupsPerService: 100,
+			MaxServices:                           100,
+		}),
+		WithAggregationIntervals([]time.Duration{time.Minute}),
+		WithHarvestDelay(time.Hour),
+		WithLogger(zap.NewNop()),
+		WithProcessor(func(_ context.Context, cmk CombinedMetricsKey, cm *aggregationpb.CombinedMetrics, _ time.Duration) error {
+			if cmk.ID == cmID {
+				harvestedBatchEvents.Add(int64(cm.EventsTotal))
+			} else {
+				harvestedCMEvents.Add(int64(cm.EventsTotal))
+			}
+			return nil
+		}),
+	)
+	require.NoError(t, err)
+	agg.commitThresholdBytes = 256
+
+	const (
+		batchWorkers = 8
+		cmWorkers    = 4
+		batchSize    = 20
+	)
+	batch := newTestMultiEventBatchForBenchmark(batchSize)
+	cmTemplate := NewTestCombinedMetrics(WithEventsTotal(1)).
+		AddServiceMetrics(serviceAggregationKey{
+			Timestamp:   time.Now().Truncate(time.Minute),
+			ServiceName: "svc-cm",
+		}).
+		AddTransaction(transactionAggregationKey{
+			TransactionName: "tx-cm",
+			TransactionType: "request",
+		}).
+		GetProto()
+
+	var acceptedBatchEvents, acceptedCMEvents atomic.Int64
+	var wg sync.WaitGroup
+	for i := 0; i < batchWorkers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				err := agg.AggregateBatch(context.Background(), cmID, batch)
+				if errors.Is(err, ErrAggregatorClosed) {
+					return
+				}
+				if err != nil {
+					t.Errorf("unexpected AggregateBatch error: %v", err)
+					return
+				}
+				acceptedBatchEvents.Add(batchSize)
+			}
+		}()
+	}
+
+	cmProcessingTime := time.Now().Truncate(time.Minute)
+	for i := 0; i < cmWorkers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				cmk := CombinedMetricsKey{
+					Interval:       time.Minute,
+					ProcessingTime: cmProcessingTime,
+					ID:             cmID2,
+				}
+				err := agg.AggregateCombinedMetrics(context.Background(), cmk, cmTemplate)
+				if errors.Is(err, ErrAggregatorClosed) {
+					return
+				}
+				if err != nil {
+					t.Errorf("unexpected AggregateCombinedMetrics error: %v", err)
+					return
+				}
+				acceptedCMEvents.Add(1)
+			}
+		}()
+	}
+
+	// Close mid-flight while writers are detaching and committing batches.
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, agg.Close(context.Background()))
+	wg.Wait()
+
+	assert.Greater(t, acceptedBatchEvents.Load(), int64(0))
+	assert.Equal(t, acceptedBatchEvents.Load(), harvestedBatchEvents.Load())
+	assert.Greater(t, acceptedCMEvents.Load(), int64(0))
+	assert.Equal(t, acceptedCMEvents.Load(), harvestedCMEvents.Load())
+}
+
 func BenchmarkAggregateCombinedMetrics(b *testing.B) {
 	gatherer, err := apmotel.NewGatherer()
 	if err != nil {
