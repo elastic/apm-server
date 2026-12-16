@@ -91,10 +91,21 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 		return &pooledReader{pool: &pool}
 	}
 	return func(ctx context.Context, b *modelpb.Batch) error {
+		if len(*b) == 0 {
+			return nil
+		}
+		var stackItems [16]docappender.BulkIndexerItem
+		items := stackItems[:0]
+		if len(*b) > len(stackItems) {
+			items = make([]docappender.BulkIndexerItem, 0, len(*b))
+		}
 		for _, event := range *b {
 			r := pool.Get().(*pooledReader)
 			if err := modeljson.MarshalAPMEvent(event, &r.jsonw); err != nil {
 				r.reset()
+				for _, item := range items {
+					item.Body.(*pooledReader).reset()
+				}
 				return err
 			}
 			r.indexBuilder.Grow(len(event.DataStream.Type) + 1 +
@@ -104,11 +115,17 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			r.indexBuilder.WriteString(event.DataStream.Dataset)
 			r.indexBuilder.WriteByte('-')
 			r.indexBuilder.WriteString(event.DataStream.Namespace)
-			index := r.indexBuilder.String()
-			if err := a.Add(ctx, index, r); err != nil {
-				r.reset()
-				return err
+			items = append(items, docappender.BulkIndexerItem{
+				Index: r.indexBuilder.String(),
+				Body:  r,
+			})
+		}
+		added, err := a.AddBatch(ctx, items)
+		if err != nil {
+			for _, item := range items[added:] {
+				item.Body.(*pooledReader).reset()
 			}
+			return err
 		}
 		return nil
 	}
