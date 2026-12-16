@@ -296,12 +296,23 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 
 	for i := 0; i < agents; i++ {
 		g.Go(func() error {
-			if sendErr := h.SendBatchesInLoop(ctx); sendErr != nil {
+			for {
+				sendErr := h.SendBatchesInLoop(ctx)
+				if sendErr == nil {
+					return nil
+				}
+				if errors.Is(sendErr, context.DeadlineExceeded) || errors.Is(sendErr, context.Canceled) {
+					return nil
+				}
 				if !ignoreWarmupErrors(sendErr) {
 					return fmt.Errorf("error sending batches: %w", sendErr)
 				}
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-time.After(100 * time.Millisecond):
+				}
 			}
-			return nil
 		})
 	}
 
@@ -320,8 +331,9 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 }
 
 func ignoreWarmupErrors(err error) bool {
-	// Gateway timeout.
-	if strings.Contains(err.Error(), "unexpected server error: 504") {
+	// Service unavailable (e.g. APM Server ReadTimeout / queue full) and gateway timeout.
+	if strings.Contains(err.Error(), "unexpected server error: 503") ||
+		strings.Contains(err.Error(), "unexpected server error: 504") {
 		return true
 	}
 	// General go context errors.
