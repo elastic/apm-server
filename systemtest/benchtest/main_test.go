@@ -21,6 +21,7 @@ import (
 	"bufio"
 	"compress/zlib"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -119,6 +120,39 @@ func Test_warmup(t *testing.T) {
 			assert.Greater(t, received.Load(), uint64(c.agents))
 		})
 	}
+
+	t.Run("ignores_503_and_continues", func(t *testing.T) {
+		var intakeCalls atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/debug/vars" {
+				_, _ = w.Write([]byte(`{"libbeat.output.events.active":0}`))
+				return
+			}
+			if !strings.HasPrefix(r.URL.Path, "/intake") {
+				return
+			}
+			_, _ = io.Copy(io.Discard, r.Body)
+			if intakeCalls.Add(1)%2 == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+		}))
+		t.Cleanup(srv.Close)
+
+		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, time.Second, srv.URL, "", "")
+		assert.NoError(t, err)
+		assert.Greater(t, intakeCalls.Load(), int64(2))
+	})
+}
+
+func TestIgnoreWarmupErrors(t *testing.T) {
+	assert.True(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 503")))
+	assert.True(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 504")))
+	assert.True(t, ignoreWarmupErrors(fmt.Errorf("wrapped: %w", context.DeadlineExceeded)))
+	assert.True(t, ignoreWarmupErrors(fmt.Errorf("wrapped: %w", context.Canceled)))
+	assert.False(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 500")))
+	assert.False(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 400")))
 }
 
 func TestAddExpvarMetrics(t *testing.T) {
