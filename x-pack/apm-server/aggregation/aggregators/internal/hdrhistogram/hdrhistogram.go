@@ -37,6 +37,10 @@ import (
 )
 
 const (
+	LowestTrackableValue  = lowestTrackableValue
+	HighestTrackableValue = highestTrackableValue
+	SignificantFigures    = significantFigures
+
 	lowestTrackableValue  = 1
 	highestTrackableValue = 3.6e+9 // 1 hour in microseconds
 	significantFigures    = 2
@@ -139,10 +143,33 @@ func (h *HistogramRepresentation) Buckets() (uint64, []uint64, []float64) {
 	return totalCount, counts, values
 }
 
+// DurationBucket converts a duration and representative count into the
+// histogram bucket index and scaled count used by RecordDuration.
+// ok is false when the duration is outside the trackable range or produces an
+// empty HybridCountsRep entry (bucket 0 with scaled count 0).
+func DurationBucket(d time.Duration, n float64) (bucket int32, scaledCount int64, ok bool) {
+	scaledCount = int64(math.Round(n * histogramCountScale))
+	v := d.Microseconds()
+	bucket = countsIndexFor(v)
+	if bucket < 0 || int32(countsLen) <= bucket {
+		return 0, 0, false
+	}
+	if bucket == 0 && scaledCount == 0 {
+		return 0, 0, false
+	}
+	return bucket, scaledCount, true
+}
+
+func countsIndexFor(v int64) int32 {
+	pow2Ceiling := int64(64 - bits.LeadingZeros64(uint64(v|subBucketMask)))
+	bucketIdx := int32(pow2Ceiling - int64(unitMagnitude) - int64(subBucketHalfCountMagnitude+1))
+	subBucketIdx := int32(v >> uint(int64(bucketIdx)+int64(unitMagnitude)))
+	baseBucketIdx := (bucketIdx + 1) << uint(subBucketHalfCountMagnitude)
+	return baseBucketIdx + subBucketIdx - subBucketHalfCount
+}
+
 func (h *HistogramRepresentation) countsIndexFor(v int64) int32 {
-	bucketIdx := h.getBucketIndex(v)
-	subBucketIdx := h.getSubBucketIdx(v, bucketIdx)
-	return h.countsIndex(bucketIdx, subBucketIdx)
+	return countsIndexFor(v)
 }
 
 func (h *HistogramRepresentation) countsIndex(bucketIdx, subBucketIdx int32) int32 {

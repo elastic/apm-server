@@ -236,112 +236,13 @@ func (a *Aggregator) preAggregateBatch(
 	id [16]byte,
 	b *modelpb.Batch,
 ) ([]preAggregatedRecord, []error) {
-	if len(*b) == 0 {
-		return nil, nil
-	}
-
-	var errs []error
-	records := make([]preAggregatedRecord, 0, len(a.cfg.AggregationIntervals))
-
-	if len(*b) == 1 {
-		e := (*b)[0]
-		for _, ivl := range a.cfg.AggregationIntervals {
-			unpartitionedKey := CombinedMetricsKey{ID: id, Interval: ivl}
-			err := EventToCombinedMetrics(e, unpartitionedKey, a.cfg.Partitions, func(
-				k CombinedMetricsKey,
-				cm *aggregationpb.CombinedMetrics,
-			) error {
-				data, err := cm.MarshalVT()
-				if err != nil {
-					return fmt.Errorf("failed to marshal combined metrics: %w", err)
-				}
-				records = append(records, preAggregatedRecord{
-					interval:    ivl,
-					partitionID: k.PartitionID,
-					data:        data,
-				})
-				return nil
-			})
-			if err != nil {
-				errs = append(errs, fmt.Errorf("failed to aggregate combined metrics: %w", err))
-			}
-		}
-		return records, errs
-	}
-
-	for _, ivl := range a.cfg.AggregationIntervals {
-		unpartitionedKey := CombinedMetricsKey{ID: id, Interval: ivl}
-		if a.cfg.Partitions == 1 {
-			merger := combinedMetricsMerger{
-				limits:      a.cfg.Limits,
-				constraints: newConstraints(a.cfg.Limits),
-			}
-			var hasMetrics bool
-			for _, e := range *b {
-				err := EventToCombinedMetrics(e, unpartitionedKey, 1, func(
-					_ CombinedMetricsKey,
-					cm *aggregationpb.CombinedMetrics,
-				) error {
-					merger.merge(cm)
-					hasMetrics = true
-					return nil
-				})
-				if err != nil {
-					errs = append(errs, fmt.Errorf("failed to aggregate combined metrics: %w", err))
-				}
-			}
-			if !hasMetrics {
-				continue
-			}
-			data, err := merger.metrics.ToProto().MarshalVT()
-			if err != nil {
-				errs = append(errs, fmt.Errorf("failed to marshal combined metrics: %w", err))
-				continue
-			}
-			records = append(records, preAggregatedRecord{
-				interval:    ivl,
-				partitionID: 0,
-				data:        data,
-			})
-			continue
-		}
-
-		partitionMergers := make(map[uint16]*combinedMetricsMerger)
-		for _, e := range *b {
-			err := EventToCombinedMetrics(e, unpartitionedKey, a.cfg.Partitions, func(
-				k CombinedMetricsKey,
-				cm *aggregationpb.CombinedMetrics,
-			) error {
-				merger, ok := partitionMergers[k.PartitionID]
-				if !ok {
-					merger = &combinedMetricsMerger{
-						limits:      a.cfg.Limits,
-						constraints: newConstraints(a.cfg.Limits),
-					}
-					partitionMergers[k.PartitionID] = merger
-				}
-				merger.merge(cm)
-				return nil
-			})
-			if err != nil {
-				errs = append(errs, fmt.Errorf("failed to aggregate combined metrics: %w", err))
-			}
-		}
-		for partID, merger := range partitionMergers {
-			data, err := merger.metrics.ToProto().MarshalVT()
-			if err != nil {
-				errs = append(errs, fmt.Errorf("failed to marshal combined metrics: %w", err))
-				continue
-			}
-			records = append(records, preAggregatedRecord{
-				interval:    ivl,
-				partitionID: partID,
-				data:        data,
-			})
-		}
-	}
-
-	return records, errs
+	return batchToPreAggregatedRecords(
+		id,
+		b,
+		a.cfg.AggregationIntervals,
+		a.cfg.Partitions,
+		a.cfg.Limits,
+	)
 }
 
 // AggregateCombinedMetrics aggregates partial metrics into a bigger aggregate.
