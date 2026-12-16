@@ -192,6 +192,8 @@ github.com/elastic/go-docappender/v2 v2.16.1-0.20261216121830-3582658eb8c4 h1:xA
 github.com/elastic/go-docappender/v2 v2.16.1-0.20261216121830-3582658eb8c4/go.mod h1:8sdna3tD4D60kenwqo4sba/ruDGNJZzFsWiZTC3kCRc=
 github.com/elastic/go-elasticsearch/v8 v8.19.7 h1:fMsWcVgPDJMtyptspSmn4SDHykovo4ppaAbBNLK9mKE=
 github.com/elastic/go-elasticsearch/v8 v8.19.7/go.mod h1:jeWebApE1oFEW/hKZqx/IRYmP/aa2+WMJkOfk+AduSI=
+github.com/elastic/go-fastjson v1.5.2-0.20261216165513-c9192031e207 h1:G7zDMwtjcKnJ/xdudpOvDaWuIU2LXkGMAZPDseKvCDo=
+github.com/elastic/go-fastjson v1.5.2-0.20261216165513-c9192031e207/go.mod h1:rs10PSvMZRI26nxoyE/+VCv6svKKIilQEbEWlsPmbJk=
 github.com/elastic/go-freelru v0.16.0 h1:gG2HJ1WXN2tNl5/p40JS/l59HjvjRhjyAa+oFTRArYs=
 github.com/elastic/go-freelru v0.16.0/go.mod h1:bSdWT4M0lW79K8QbX6XY2heQYSCqD7THoYf82pT/H3I=
 github.com/elastic/go-licenser v0.4.2 h1:bPbGm8bUd8rxzSswFOqvQh1dAkKGkgAmrPxbUi+Y9+A=
@@ -665,8 +667,6 @@ go.elastic.co/apm/v2 v2.7.12 h1:D+P8ah1t3q/SYocxWVDwUo+z3rTudYQcyexDDd0/CF4=
 go.elastic.co/apm/v2 v2.7.12/go.mod h1:3AiG6bggloWi+qaDIr8ndL6429QzkFg+krECc6GW2cE=
 go.elastic.co/ecszap v1.0.3 h1:RQtagS3uSftE8mPZ3msqb6mVI67jgcDuy1PUqiMv8ow=
 go.elastic.co/ecszap v1.0.3/go.mod h1:fM1RLWDU25TB/L48RUJgz5Le2AnoCeY/g0zf2op8gDU=
-go.elastic.co/fastjson v1.5.1 h1:zeh1xHrFH79aQ6Xsw7YxixvnOdAl3OSv0xch/jRDzko=
-go.elastic.co/fastjson v1.5.1/go.mod h1:WtvH5wz8z9pDOPqNYSYKoLLv/9zCWZLeejHWuvdL/EM=
 go.elastic.co/go-licence-detector v0.11.1 h1:UGw78bu/hzsnL78yfOnSJ16SLL98ZLAiD/tjS3oJWZk=
 go.elastic.co/go-licence-detector v0.11.1/go.mod h1:S0eXCzealuNbvQXp9gb1xhIEfjOGn7zCS24CRpTQG44=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
