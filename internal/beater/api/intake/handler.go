@@ -38,7 +38,7 @@ import (
 )
 
 const (
-	batchSize = 10
+	batchSize = 20
 )
 
 var (

@@ -94,7 +94,7 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 		if len(*b) == 0 {
 			return nil
 		}
-		var stackItems [16]docappender.BulkIndexerItem
+		var stackItems [32]docappender.BulkIndexerItem
 		items := stackItems[:0]
 		if len(*b) > len(stackItems) {
 			items = make([]docappender.BulkIndexerItem, 0, len(*b))
