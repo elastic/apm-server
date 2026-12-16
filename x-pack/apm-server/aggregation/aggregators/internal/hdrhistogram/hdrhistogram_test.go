@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/HdrHistogram/hdrhistogram-go"
 	"github.com/google/go-cmp/cmp"
@@ -72,6 +73,46 @@ func TestBuckets(t *testing.T) {
 	assert.Equal(t, expectedTotalCount, actualTotalCount)
 	assert.Equal(t, expectedCounts, actualCounts)
 	assert.Equal(t, expectedValues, actualValues)
+}
+
+func TestDurationBucket(t *testing.T) {
+	cases := []struct {
+		name string
+		d    time.Duration
+		n    float64
+	}{
+		{name: "zero_duration_unit_count", d: 0, n: 1},
+		{name: "zero_duration_zero_count", d: 0, n: 0},
+		{name: "zero_duration_tiny_count", d: 0, n: 0.0001},
+		{name: "nonzero_duration_zero_count", d: 10 * time.Millisecond, n: 0},
+		{name: "small_duration", d: 15 * time.Microsecond, n: 1},
+		{name: "fractional_count", d: 123 * time.Millisecond, n: 2.5},
+		{name: "one_second", d: time.Second, n: 3.141},
+		{name: "max_trackable", d: time.Hour, n: 1},
+		{name: "over_max_trackable", d: 2 * time.Hour, n: 1},
+		{name: "negative_duration", d: -time.Millisecond, n: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New()
+			_ = h.RecordDuration(tc.d, tc.n)
+			var wantBuckets []int32
+			var wantCounts []int64
+			h.CountsRep.ForEach(func(b int32, c int64) {
+				wantBuckets = append(wantBuckets, b)
+				wantCounts = append(wantCounts, c)
+			})
+
+			bucket, scaledCount, ok := DurationBucket(tc.d, tc.n)
+			if len(wantBuckets) == 0 {
+				assert.False(t, ok)
+			} else {
+				require.True(t, ok)
+				assert.Equal(t, wantBuckets[0], bucket)
+				assert.Equal(t, wantCounts[0], scaledCount)
+			}
+		})
+	}
 }
 
 func getTestHistogram() *hdrhistogram.Histogram {
