@@ -196,6 +196,11 @@ func TestRunnerNewDocappenderConfig(t *testing.T) {
 				FlushBytes:            1024 * 1024,
 				MaxRequests:           c.wantMaxRequests,
 				DocumentBufferSize:    c.wantDocBufSize,
+				Scaling: docappender.ScalingConfig{
+					ScaleUp: docappender.ScaleActionConfig{
+						CoolDown: 10 * time.Second,
+					},
+				},
 				MaxDocumentRetries:    3,
 				RetryOnDocumentStatus: []int{429},
 			}, docCfg)
@@ -229,6 +234,11 @@ func TestRunnerNewDocappenderConfig(t *testing.T) {
 				FlushBytes:            500 * 1024,
 				MaxRequests:           50,
 				DocumentBufferSize:    c.wantDocBufSize,
+				Scaling: docappender.ScalingConfig{
+					ScaleUp: docappender.ScaleActionConfig{
+						CoolDown: 10 * time.Second,
+					},
+				},
 				MaxDocumentRetries:    3,
 				RetryOnDocumentStatus: []int{429},
 			}, docCfg)

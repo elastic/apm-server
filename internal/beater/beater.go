@@ -825,6 +825,7 @@ func (s *Runner) newDocappenderConfig(tp trace.TracerProvider, mp metric.MeterPr
 	if enabled := esConfig.Scaling.Enabled; enabled != nil {
 		scalingCfg.Disabled = !*enabled
 	}
+	scalingCfg.ScaleUp.CoolDown = 10 * time.Second
 	cfg := docappenderConfig(docappender.Config{
 		CompressionLevel:     esConfig.CompressionLevel,
 		FlushBytes:           flushBytes,
