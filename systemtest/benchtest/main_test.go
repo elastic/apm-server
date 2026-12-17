@@ -319,7 +319,7 @@ func createResponse(metrics, memstats []string) string {
 
 func TestWarmupRetriesWhenServerNeverResponds(t *testing.T) {
 	// Client-side request timeout used by the load generator's HTTP client.
-	t.Setenv("ELASTIC_APM_SERVER_TIMEOUT", "500ms")
+	t.Setenv("ELASTIC_APM_SERVER_TIMEOUT", "100ms")
 
 	var intakeCalls atomic.Int64
 	release := make(chan struct{})
