@@ -280,7 +280,7 @@ tool (
 	honnef.co/go/tools/cmd/staticcheck
 )
 
-replace github.com/elastic/apm-data => github.com/elastic/apm-data v1.23.1-0.20261217161910-5fc241cc6df6
+replace github.com/elastic/apm-data => github.com/elastic/apm-data v1.23.1-0.20261217191744-5a2f5fee90e1
 
 replace github.com/elastic/go-docappender/v2 => github.com/elastic/go-docappender/v2 v2.16.1-0.20261216121830-3582658eb8c4
 
