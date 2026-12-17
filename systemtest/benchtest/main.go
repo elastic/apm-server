@@ -301,7 +301,8 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 				if sendErr == nil {
 					return nil
 				}
-				if errors.Is(sendErr, context.DeadlineExceeded) || errors.Is(sendErr, context.Canceled) {
+				// Warmup is over (deadline reached or another agent failed).
+				if ctx.Err() != nil {
 					return nil
 				}
 				if !ignoreWarmupErrors(sendErr) {
