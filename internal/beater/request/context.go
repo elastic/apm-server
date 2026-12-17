@@ -62,7 +62,13 @@ type Context struct {
 	countingReadCloser          countingReadCloser
 	gzipReader                  *gzip.Reader
 	zlibReader                  zlibReadCloseResetter
-	zlibBufReader               *bufio.Reader
+
+	// compressedBodyReader is the source that gzipReader and zlibReader
+	// read from. The decoders outlive a request and keep hold of their
+	// source, so they are never given the request body itself: the body
+	// is attached to compressedBodyReader while the request is handled,
+	// and detached again by Reset.
+	compressedBodyReader *bufio.Reader
 
 	Request        *http.Request
 	Logger         *logp.Logger
@@ -134,8 +140,10 @@ func (c *Context) Reset(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if c.zlibBufReader != nil {
-		c.zlibBufReader.Reset(nil)
+	// Detach the finished request's body from the reused decoders,
+	// so that it can be garbage collected while c sits in a pool.
+	if c.compressedBodyReader != nil {
+		c.compressedBodyReader.Reset(http.NoBody)
 	}
 
 	*c = Context{
@@ -144,9 +152,9 @@ func (c *Context) Reset(w http.ResponseWriter, r *http.Request) {
 		ResponseWriter: w,
 
 		// Reuse gzip and zlib reader buffers.
-		gzipReader:    c.gzipReader,
-		zlibReader:    c.zlibReader,
-		zlibBufReader: c.zlibBufReader,
+		gzipReader:           c.gzipReader,
+		zlibReader:           c.zlibReader,
+		compressedBodyReader: c.compressedBodyReader,
 	}
 	c.Result.Reset()
 
@@ -324,28 +332,33 @@ func (c *Context) decodeRequestBody() error {
 	return nil
 }
 
-func (c *Context) resetZlib(r io.Reader) (io.ReadCloser, error) {
-	// klauspost/compress/zlib allocates a new bufio.Reader on Reset unless r
-	// implements flate.Reader (io.Reader + io.ByteReader). Reusing a single
-	// bufio.Reader avoids a 4 KiB allocation per deflate request.
-	if c.zlibBufReader == nil {
-		c.zlibBufReader = bufio.NewReader(r)
+// bufferCompressedBody attaches r to c.compressedBodyReader, and returns
+// the latter for use as the source of a decoder.
+func (c *Context) bufferCompressedBody(r io.Reader) *bufio.Reader {
+	if c.compressedBodyReader == nil {
+		c.compressedBodyReader = bufio.NewReader(r)
 	} else {
-		c.zlibBufReader.Reset(r)
+		c.compressedBodyReader.Reset(r)
 	}
+	return c.compressedBodyReader
+}
+
+func (c *Context) resetZlib(body io.Reader) (io.ReadCloser, error) {
+	r := c.bufferCompressedBody(body)
 	if c.zlibReader == nil {
-		zr, err := zlib.NewReader(c.zlibBufReader)
+		zr, err := zlib.NewReader(r)
 		if err != nil {
 			return nil, err
 		}
 		c.zlibReader = zr.(zlibReadCloseResetter)
-	} else if err := c.zlibReader.Reset(c.zlibBufReader, nil); err != nil {
+	} else if err := c.zlibReader.Reset(r, nil); err != nil {
 		return nil, err
 	}
 	return c.zlibReader, nil
 }
 
-func (c *Context) resetGzip(r io.Reader) (io.ReadCloser, error) {
+func (c *Context) resetGzip(body io.Reader) (io.ReadCloser, error) {
+	r := c.bufferCompressedBody(body)
 	var err error
 	if c.gzipReader == nil {
 		c.gzipReader, err = gzip.NewReader(r)

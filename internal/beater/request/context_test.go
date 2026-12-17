@@ -30,9 +30,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -128,10 +130,10 @@ func TestContext_Reset(t *testing.T) {
 			assert.Zero(t, c.countingReadCloser)
 		case "zlibReader":
 			assert.Nil(t, c.zlibReader)
-		case "zlibBufReader":
-			assert.Nil(t, c.zlibBufReader)
 		case "gzipReader":
 			assert.Nil(t, c.gzipReader)
+		case "compressedBodyReader":
+			assert.Nil(t, c.compressedBodyReader)
 		default:
 			assert.Empty(t, cVal.Field(i).Interface(), cType.Field(i).Name)
 		}
@@ -350,6 +352,71 @@ func TestContextResetContentEncodingErrorsAndReuse(t *testing.T) {
 		}
 	})
 }
+
+func TestContextResetReleasesRequestBody(t *testing.T) {
+	gzipCompressed := gzipCompressString("contents")
+	deflateCompressed := zlibCompressString("contents")
+
+	for _, tc := range []struct {
+		name            string
+		contentEncoding string
+		body            []byte
+	}{
+		{name: "uncompressed", body: []byte("contents")},
+		{name: "gzip", contentEncoding: "gzip", body: gzipCompressed},
+		{name: "gzip_sniff", body: gzipCompressed},
+		{name: "deflate", contentEncoding: "deflate", body: deflateCompressed},
+		{name: "deflate_sniff", body: deflateCompressed},
+	} {
+		// handle serves a request with the test case's body, and returns
+		// a weak pointer to that body. It is a separate function so that
+		// no reference to the body is left on the caller's stack.
+		handle := func(t *testing.T, c *Context) weak.Pointer[trackedBody] {
+			body := &trackedBody{Reader: bytes.NewReader(tc.body)}
+			r := httptest.NewRequest(http.MethodPost, "/", body)
+			// With a known content length the decoders read
+			// directly from the request body.
+			r.ContentLength = int64(len(tc.body))
+			if tc.contentEncoding != "" {
+				r.Header.Set("Content-Encoding", tc.contentEncoding)
+			}
+			c.Reset(httptest.NewRecorder(), r)
+			assertReaderContents(t, "contents", c.Request.Body)
+			return weak.Make(body)
+		}
+
+		for _, next := range []struct {
+			name  string
+			reset func(c *Context)
+		}{
+			{name: "cleared", reset: func(c *Context) {
+				c.Reset(nil, nil)
+			}},
+			{name: "reused_uncompressed", reset: func(c *Context) {
+				r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("contents"))
+				c.Reset(httptest.NewRecorder(), r)
+			}},
+		} {
+			t.Run(tc.name+"/"+next.name, func(t *testing.T) {
+				c := NewContext()
+				body := handle(t, c)
+				next.reset(c)
+
+				runtime.GC()
+				assert.Nil(t, body.Value(), "request body is still reachable after Reset")
+				runtime.KeepAlive(c)
+			})
+		}
+	}
+}
+
+// trackedBody is a request body with its own allocation,
+// so that its reachability can be observed with a weak pointer.
+type trackedBody struct {
+	io.Reader
+}
+
+func (*trackedBody) Close() error { return nil }
 
 func TestContextRequestBodyBytes(t *testing.T) {
 	t.Run("no_body", func(t *testing.T) {
