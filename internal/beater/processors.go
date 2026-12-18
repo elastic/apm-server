@@ -94,18 +94,28 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 		if len(*b) == 0 {
 			return nil
 		}
+		// Enqueue all events of the batch with a single AddBatch call, which
+		// copies the items, rather than one call per event: this avoids
+		// contention on the Appender's internal queue when many requests are
+		// processed concurrently.
 		var stackItems [32]docappender.BulkIndexerItem
 		items := stackItems[:0]
 		if len(*b) > len(stackItems) {
 			items = make([]docappender.BulkIndexerItem, 0, len(*b))
 		}
+		// resetItems returns the readers of items that were not enqueued to
+		// the pool. Enqueued items are reset by the Appender, when it has
+		// written them.
+		resetItems := func(items []docappender.BulkIndexerItem) {
+			for _, item := range items {
+				item.Body.(*pooledReader).reset()
+			}
+		}
 		for _, event := range *b {
 			r := pool.Get().(*pooledReader)
 			if err := modeljson.MarshalAPMEvent(event, &r.jsonw); err != nil {
 				r.reset()
-				for _, item := range items {
-					item.Body.(*pooledReader).reset()
-				}
+				resetItems(items)
 				return err
 			}
 			r.indexBuilder.Grow(len(event.DataStream.Type) + 1 +
@@ -122,9 +132,7 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 		}
 		added, err := a.AddBatch(ctx, items)
 		if err != nil {
-			for _, item := range items[added:] {
-				item.Body.(*pooledReader).reset()
-			}
+			resetItems(items[added:])
 			return err
 		}
 		return nil
