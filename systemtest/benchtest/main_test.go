@@ -21,7 +21,6 @@ import (
 	"bufio"
 	"compress/zlib"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -121,42 +120,52 @@ func Test_warmup(t *testing.T) {
 		})
 	}
 
-	t.Run("ignores_503_and_continues", func(t *testing.T) {
-		var intakeCalls atomic.Int64
+	for _, status := range []int{
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+	} {
+		t.Run(fmt.Sprintf("retries_after_%d", status), func(t *testing.T) {
+			t.Parallel()
+			var intakeCalls atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/debug/vars" {
+					_, _ = w.Write([]byte(`{"libbeat.output.events.active":0}`))
+					return
+				}
+				if !strings.HasPrefix(r.URL.Path, "/intake") {
+					return
+				}
+				_, _ = io.Copy(io.Discard, r.Body)
+				// Each of the two agents makes its first request before any
+				// retry, so both see the error. Exceeding two calls therefore
+				// requires retrying after it.
+				if intakeCalls.Add(1) <= 2 {
+					w.WriteHeader(status)
+					return
+				}
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			t.Cleanup(srv.Close)
+
+			err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, 4*time.Second, srv.URL, "", "")
+			assert.NoError(t, err)
+			assert.Greater(t, intakeCalls.Load(), int64(2))
+		})
+	}
+
+	t.Run("fails_on_other_server_errors", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/debug/vars" {
-				_, _ = w.Write([]byte(`{"libbeat.output.events.active":0}`))
-				return
+			if strings.HasPrefix(r.URL.Path, "/intake") {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.WriteHeader(http.StatusInternalServerError)
 			}
-			if !strings.HasPrefix(r.URL.Path, "/intake") {
-				return
-			}
-			_, _ = io.Copy(io.Discard, r.Body)
-			// Each of the two agents makes its first request before any
-			// retry, so both see a 503. Exceeding two calls therefore
-			// requires retrying after a 503.
-			if intakeCalls.Add(1) <= 2 {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-			w.WriteHeader(http.StatusAccepted)
 		}))
 		t.Cleanup(srv.Close)
 
 		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, 4*time.Second, srv.URL, "", "")
-		assert.NoError(t, err)
-		assert.Greater(t, intakeCalls.Load(), int64(2))
+		assert.Error(t, err)
 	})
-}
-
-func TestIgnoreWarmupErrors(t *testing.T) {
-	assert.True(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 502")))
-	assert.True(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 503")))
-	assert.True(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 504")))
-	assert.True(t, ignoreWarmupErrors(fmt.Errorf("wrapped: %w", context.DeadlineExceeded)))
-	assert.True(t, ignoreWarmupErrors(fmt.Errorf("wrapped: %w", context.Canceled)))
-	assert.False(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 500")))
-	assert.False(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 400")))
 }
 
 func TestAddExpvarMetrics(t *testing.T) {
