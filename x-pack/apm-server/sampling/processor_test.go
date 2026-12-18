@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -305,7 +305,7 @@ func TestProcessLocalTailSamplingUnsampled(t *testing.T) {
 	// Process root transactions until one is rejected.
 	traceIDs := make([]string, 10000)
 	for i := range traceIDs {
-		traceID := uuid.Must(uuid.NewV4()).String()
+		traceID := uuid.NewV4().String()
 		traceIDs[i] = traceID
 		batch := modelpb.Batch{{
 			Trace: &modelpb.Trace{Id: traceID},
@@ -617,7 +617,7 @@ func TestGroupsMonitoring(t *testing.T) {
 	for i := 0; i < config.MaxDynamicServices+2; i++ {
 		err := processor.ProcessBatch(context.Background(), &modelpb.Batch{{
 			Service: &modelpb.Service{Name: fmt.Sprintf("service_%d", i)},
-			Trace:   &modelpb.Trace{Id: uuid.Must(uuid.NewV4()).String()},
+			Trace:   &modelpb.Trace{Id: uuid.NewV4().String()},
 			Event:   &modelpb.Event{Duration: uint64(123 * time.Millisecond)},
 			Transaction: &modelpb.Transaction{
 				Type:    "type",
@@ -680,7 +680,7 @@ func TestStorageMonitoring(t *testing.T) {
 	defer processor.Stop(context.Background())
 
 	for range 100 {
-		traceID := uuid.Must(uuid.NewV4()).String()
+		traceID := uuid.NewV4().String()
 		batch := modelpb.Batch{{
 			Trace: &modelpb.Trace{Id: traceID},
 			Event: &modelpb.Event{Duration: uint64(123 * time.Millisecond)},
@@ -740,7 +740,7 @@ func TestStorageLimit(t *testing.T) {
 		defer processor.Stop(context.Background())
 		batch := make(modelpb.Batch, 0, n)
 		for range n {
-			traceID := uuid.Must(uuid.NewV4()).String()
+			traceID := uuid.NewV4().String()
 			batch = append(batch, &modelpb.APMEvent{
 				Trace: &modelpb.Trace{Id: traceID},
 				Event: &modelpb.Event{Duration: uint64(123 * time.Millisecond)},
