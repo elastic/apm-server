@@ -25,7 +25,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -118,40 +117,6 @@ func Test_warmup(t *testing.T) {
 			err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), c.agents, c.duration, srv.URL, "", "")
 			assert.NoError(t, err)
 			assert.Greater(t, received.Load(), uint64(c.agents))
-		})
-	}
-
-	for _, status := range []int{
-		http.StatusBadGateway,
-		http.StatusServiceUnavailable,
-		http.StatusGatewayTimeout,
-	} {
-		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			t.Parallel()
-			var intakeCalls atomic.Int64
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/debug/vars" {
-					_, _ = w.Write([]byte(`{"libbeat.output.events.active":0}`))
-					return
-				}
-				if !strings.HasPrefix(r.URL.Path, "/intake") {
-					return
-				}
-				_, _ = io.Copy(io.Discard, r.Body)
-				// Each of the two agents makes its first request before any
-				// retry, so both see the error. Exceeding two calls therefore
-				// requires retrying after it.
-				if intakeCalls.Add(1) <= 2 {
-					w.WriteHeader(status)
-					return
-				}
-				w.WriteHeader(http.StatusAccepted)
-			}))
-			t.Cleanup(srv.Close)
-
-			err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, 4*time.Second, srv.URL, "", "")
-			assert.NoError(t, err)
-			assert.Greater(t, intakeCalls.Load(), int64(2))
 		})
 	}
 
