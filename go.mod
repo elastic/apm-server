@@ -282,7 +282,7 @@ tool (
 
 replace github.com/elastic/apm-data => github.com/elastic/apm-data v1.23.1-0.20261217191744-5a2f5fee90e1
 
-replace github.com/elastic/go-docappender/v2 => github.com/elastic/go-docappender/v2 v2.16.1-0.20261215204943-8270d81a5a31
+replace github.com/elastic/go-docappender/v2 => github.com/elastic/go-docappender/v2 v2.16.1-0.20261218121614-73e16edfda4b
 
 replace github.com/json-iterator/go => github.com/carsonip/json-iterator-go v0.0.0-20261214153331-5eec045376cb
 
