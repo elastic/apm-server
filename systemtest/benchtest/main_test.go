@@ -132,7 +132,10 @@ func Test_warmup(t *testing.T) {
 				return
 			}
 			_, _ = io.Copy(io.Discard, r.Body)
-			if intakeCalls.Add(1)%2 == 1 {
+			// Each of the two agents makes its first request before any
+			// retry, so both see a 503. Exceeding two calls therefore
+			// requires retrying after a 503.
+			if intakeCalls.Add(1) <= 2 {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
