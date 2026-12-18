@@ -119,6 +119,19 @@ func Test_warmup(t *testing.T) {
 			assert.Greater(t, received.Load(), uint64(c.agents))
 		})
 	}
+
+	t.Run("fails_on_other_server_errors", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/intake") {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, 4*time.Second, srv.URL, "")
+		assert.Error(t, err)
+	})
 }
 
 func TestAddExpvarMetrics(t *testing.T) {
