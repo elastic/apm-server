@@ -69,8 +69,10 @@ func getPartitionedMetricsBuilder(
 		p.combinedMetrics.ServiceMetrics = p.keyedServiceMetricsArray[:]
 	}
 	p.serviceAggregationKey = serviceAggregationKey
-	p.serviceHash = protohash.HashServiceAggregationKey(xxhash.Digest{}, &p.serviceAggregationKey)
 	p.partitions = partitions
+	if partitions > 1 {
+		p.serviceHash = protohash.HashServiceAggregationKey(xxhash.Digest{}, &p.serviceAggregationKey)
+	}
 	return p
 }
 
@@ -82,6 +84,7 @@ func (p *partitionedMetricsBuilder) release() {
 		p.builders[i] = nil
 	}
 	p.builders = p.builders[:0]
+	p.serviceAggregationKey = aggregationpb.ServiceAggregationKey{}
 	partitionedMetricsBuilderPool.Put(p)
 }
 
@@ -94,8 +97,9 @@ func (p *partitionedMetricsBuilder) processEvent(e *modelpb.APMEvent) {
 			return
 		}
 		duration := time.Duration(e.GetEvent().GetDuration())
-		p.addTransactionMetrics(e, repCount, duration)
-		p.addServiceTransactionMetrics(e, repCount, duration)
+		bucket, scaledCount, bucketOK := hdrhistogram.DurationBucket(duration, repCount)
+		p.addTransactionMetrics(e, bucket, scaledCount, bucketOK)
+		p.addServiceTransactionMetrics(e, repCount, bucket, scaledCount, bucketOK)
 		for _, dss := range e.GetTransaction().GetDroppedSpansStats() {
 			p.addDroppedSpanStatsMetrics(dss, repCount)
 		}
@@ -115,35 +119,41 @@ func (p *partitionedMetricsBuilder) processEvent(e *modelpb.APMEvent) {
 	}
 }
 
-func (p *partitionedMetricsBuilder) addTransactionMetrics(e *modelpb.APMEvent, count float64, duration time.Duration) {
+func (p *partitionedMetricsBuilder) addTransactionMetrics(e *modelpb.APMEvent, bucket int32, scaledCount int64, bucketOK bool) {
 	var key aggregationpb.TransactionAggregationKey
 	setTransactionKey(e, &key)
-	hash := protohash.HashTransactionAggregationKey(p.serviceHash, &key)
 
-	mb := p.get(hash)
+	var mb *eventMetricsBuilder
+	if p.partitions == 1 {
+		mb = p.getPartition(0)
+	} else {
+		hash := protohash.HashTransactionAggregationKey(p.serviceHash, &key)
+		mb = p.get(hash)
+	}
 	mb.transactionAggregationKey = key
 
-	hdr := hdrhistogram.New()
-	hdr.RecordDuration(duration, count)
-	setHistogramProto(hdr, &mb.transactionHistogram)
+	initHistogramProto(&mb.transactionHistogram, bucket, scaledCount, bucketOK)
 	mb.transactionMetrics.Histogram = &mb.transactionHistogram
 	mb.keyedTransactionMetricsSlice = mb.keyedTransactionMetricsArray[:]
 }
 
-func (p *partitionedMetricsBuilder) addServiceTransactionMetrics(e *modelpb.APMEvent, count float64, duration time.Duration) {
+func (p *partitionedMetricsBuilder) addServiceTransactionMetrics(e *modelpb.APMEvent, count float64, bucket int32, scaledCount int64, bucketOK bool) {
 	var key aggregationpb.ServiceTransactionAggregationKey
 	setServiceTransactionKey(e, &key)
-	hash := protohash.HashServiceTransactionAggregationKey(p.serviceHash, &key)
 
-	mb := p.get(hash)
+	var mb *eventMetricsBuilder
+	if p.partitions == 1 {
+		mb = p.getPartition(0)
+	} else {
+		hash := protohash.HashServiceTransactionAggregationKey(p.serviceHash, &key)
+		mb = p.get(hash)
+	}
 	mb.serviceTransactionAggregationKey = key
 
 	if mb.transactionMetrics.Histogram == nil {
 		// mb.TransactionMetrics.Histogram will be set if the event's
 		// transaction metric ended up in the same partition.
-		hdr := hdrhistogram.New()
-		hdr.RecordDuration(duration, count)
-		setHistogramProto(hdr, &mb.transactionHistogram)
+		initHistogramProto(&mb.transactionHistogram, bucket, scaledCount, bucketOK)
 	}
 	mb.serviceTransactionMetrics.Histogram = &mb.transactionHistogram
 	switch e.GetEvent().GetOutcome() {
@@ -163,9 +173,14 @@ func (p *partitionedMetricsBuilder) addServiceTransactionMetrics(e *modelpb.APME
 func (p *partitionedMetricsBuilder) addDroppedSpanStatsMetrics(dss *modelpb.DroppedSpanStats, repCount float64) {
 	var key aggregationpb.SpanAggregationKey
 	setDroppedSpanStatsKey(dss, &key)
-	hash := protohash.HashSpanAggregationKey(p.serviceHash, &key)
 
-	mb := p.get(hash)
+	var mb *eventMetricsBuilder
+	if p.partitions == 1 {
+		mb = p.getPartition(0)
+	} else {
+		hash := protohash.HashSpanAggregationKey(p.serviceHash, &key)
+		mb = p.get(hash)
+	}
 	i := len(mb.keyedSpanMetricsSlice)
 	if i == len(mb.keyedSpanMetricsArray) {
 		// No more capacity. The spec says that when 128 dropped span
@@ -184,9 +199,14 @@ func (p *partitionedMetricsBuilder) addDroppedSpanStatsMetrics(dss *modelpb.Drop
 func (p *partitionedMetricsBuilder) addSpanMetrics(e *modelpb.APMEvent, repCount float64) {
 	var key aggregationpb.SpanAggregationKey
 	setSpanKey(e, &key)
-	hash := protohash.HashSpanAggregationKey(p.serviceHash, &key)
 
-	mb := p.get(hash)
+	var mb *eventMetricsBuilder
+	if p.partitions == 1 {
+		mb = p.getPartition(0)
+	} else {
+		hash := protohash.HashSpanAggregationKey(p.serviceHash, &key)
+		mb = p.get(hash)
+	}
 	i := len(mb.keyedSpanMetricsSlice)
 	mb.spanAggregationKey[i] = key
 	setSpanMetrics(e, repCount, &mb.spanMetrics[i])
@@ -199,11 +219,18 @@ func (p *partitionedMetricsBuilder) addServiceSummaryMetrics() {
 	// There are no actual metric values, we're just want to
 	// create documents for the dimensions, so we can build a
 	// list of services.
+	if p.partitions == 1 {
+		_ = p.getPartition(0)
+		return
+	}
 	_ = p.get(p.serviceHash)
 }
 
 func (p *partitionedMetricsBuilder) get(h xxhash.Digest) *eventMetricsBuilder {
-	partition := uint16(h.Sum64() % uint64(p.partitions))
+	return p.getPartition(uint16(h.Sum64() % uint64(p.partitions)))
+}
+
+func (p *partitionedMetricsBuilder) getPartition(partition uint16) *eventMetricsBuilder {
 	for _, mb := range p.builders {
 		if mb.partition == partition {
 			return mb
@@ -231,10 +258,9 @@ type eventMetricsBuilder struct {
 
 	// Preallocate space for a single-valued histogram. This histogram may
 	// be used for either or both transaction and service transaction metrics.
-	transactionHDRHistogramRepresentation *hdrhistogram.HistogramRepresentation
-	transactionHistogramCounts            [1]int64
-	transactionHistogramBuckets           [1]int32
-	transactionHistogram                  aggregationpb.HDRHistogram
+	transactionHistogramCounts  [1]int64
+	transactionHistogramBuckets [1]int32
+	transactionHistogram        aggregationpb.HDRHistogram
 
 	// There can be at most 1 transaction metric per event.
 	transactionAggregationKey    aggregationpb.TransactionAggregationKey
@@ -270,17 +296,16 @@ func getEventMetricsBuilder(partition uint16) *eventMetricsBuilder {
 		// additional protobuf specfic resetting logic implemented by `Reset`.
 		mb.serviceTransactionMetrics = aggregationpb.ServiceTransactionMetrics{}
 		mb.transactionMetrics = aggregationpb.TransactionMetrics{}
-		for i := range mb.spanMetrics {
+		for i := range mb.keyedSpanMetricsSlice {
+			mb.spanAggregationKey[i] = aggregationpb.SpanAggregationKey{}
 			mb.spanMetrics[i] = aggregationpb.SpanMetrics{}
 		}
-		mb.transactionHDRHistogramRepresentation.CountsRep.Reset()
 		mb.keyedServiceTransactionMetricsSlice = mb.keyedServiceTransactionMetricsSlice[:0]
 		mb.keyedTransactionMetricsSlice = mb.keyedTransactionMetricsSlice[:0]
 		mb.keyedSpanMetricsSlice = mb.keyedSpanMetricsSlice[:0]
 		return mb
 	}
 	mb = &eventMetricsBuilder{partition: partition}
-	mb.transactionHDRHistogramRepresentation = hdrhistogram.New()
 	mb.transactionHistogram.Counts = mb.transactionHistogramCounts[:0]
 	mb.transactionHistogram.Buckets = mb.transactionHistogramBuckets[:0]
 	mb.transactionMetrics.Histogram = nil
