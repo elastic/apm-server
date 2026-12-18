@@ -19,8 +19,6 @@ package request
 
 import (
 	"bufio"
-	"compress/gzip"
-	"compress/zlib"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +27,9 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/klauspost/compress/gzip"
+	"github.com/klauspost/compress/zlib"
 
 	"github.com/elastic/beats/v7/pkg/logp"
 
