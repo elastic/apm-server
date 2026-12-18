@@ -1,6 +1,6 @@
 module github.com/elastic/apm-server/systemtest
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/docker/docker v27.5.1+incompatible
