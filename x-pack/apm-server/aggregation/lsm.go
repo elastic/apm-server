@@ -12,10 +12,10 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.uber.org/zap"
 
+	"github.com/elastic/apm-aggregation/aggregationpb"
+	"github.com/elastic/apm-aggregation/aggregators"
 	"github.com/elastic/apm-data/model/modelpb"
 	"github.com/elastic/apm-data/model/modelprocessor"
-	"github.com/elastic/apm-server/x-pack/apm-server/aggregation/aggregationpb"
-	"github.com/elastic/apm-server/x-pack/apm-server/aggregation/aggregators"
 	"github.com/elastic/beats/v7/pkg/logp"
 )
 
