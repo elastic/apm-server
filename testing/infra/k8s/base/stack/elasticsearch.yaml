@@ -3,7 +3,7 @@ kind: Elasticsearch
 metadata:
   name: elasticsearch
 spec:
-  version: 8.19.27-7870edad-SNAPSHOT
+  version: 8.19.27-46dc298d-SNAPSHOT
   auth:
     fileRealm:
       - secretName: elasticsearch-admin
