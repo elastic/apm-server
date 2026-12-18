@@ -191,6 +191,8 @@ github.com/elastic/go-docappender/v2 v2.16.1-0.20261218151838-dace3c06fc9e h1:Ly
 github.com/elastic/go-docappender/v2 v2.16.1-0.20261218151838-dace3c06fc9e/go.mod h1:8sdna3tD4D60kenwqo4sba/ruDGNJZzFsWiZTC3kCRc=
 github.com/elastic/go-docappender/v2 v2.16.1-0.20261218153542-1ffd3c01fc97 h1:26ECQJrwXikaS1GSrIRjUGqCSW8NjEbwANfmBnj90pI=
 github.com/elastic/go-docappender/v2 v2.16.1-0.20261218153542-1ffd3c01fc97/go.mod h1:8sdna3tD4D60kenwqo4sba/ruDGNJZzFsWiZTC3kCRc=
+github.com/elastic/go-docappender/v2 v2.16.1-0.20261218161047-7e380cacf31e h1:MsUcu+sfjIhRqcrp8u3oQziAkHUBTVkJHg2xgYEnlO4=
+github.com/elastic/go-docappender/v2 v2.16.1-0.20261218161047-7e380cacf31e/go.mod h1:8sdna3tD4D60kenwqo4sba/ruDGNJZzFsWiZTC3kCRc=
 github.com/elastic/go-elasticsearch/v8 v8.19.7 h1:fMsWcVgPDJMtyptspSmn4SDHykovo4ppaAbBNLK9mKE=
 github.com/elastic/go-elasticsearch/v8 v8.19.7/go.mod h1:jeWebApE1oFEW/hKZqx/IRYmP/aa2+WMJkOfk+AduSI=
 github.com/elastic/go-freelru v0.16.0 h1:gG2HJ1WXN2tNl5/p40JS/l59HjvjRhjyAa+oFTRArYs=
