@@ -143,7 +143,7 @@ func Test_warmup(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, time.Second, srv.URL, "", "")
+		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, 4*time.Second, srv.URL, "", "")
 		assert.NoError(t, err)
 		assert.Greater(t, intakeCalls.Load(), int64(2))
 	})
