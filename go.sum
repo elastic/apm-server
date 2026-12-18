@@ -187,6 +187,8 @@ github.com/elastic/go-concert v0.3.1 h1:dqtq2+xA8w7BZunI7j3Hs43CjWod7/nNRD8ByPx4
 github.com/elastic/go-concert v0.3.1/go.mod h1:bQ/sGkdR0I8IdzLuxDcrczc+caloItvAqw23jISl9sQ=
 github.com/elastic/go-docappender/v2 v2.16.1-0.20261218140224-3bd865b66665 h1:DP+RUabhzBbc0h5qormps0qG+a6Vz+zPXY4GbhNt0Pk=
 github.com/elastic/go-docappender/v2 v2.16.1-0.20261218140224-3bd865b66665/go.mod h1:8sdna3tD4D60kenwqo4sba/ruDGNJZzFsWiZTC3kCRc=
+github.com/elastic/go-docappender/v2 v2.16.1-0.20261218151838-dace3c06fc9e h1:LyjCYRCfyXnZ/jHmaEaKHor3fubejAGDXgPqYHWJmGY=
+github.com/elastic/go-docappender/v2 v2.16.1-0.20261218151838-dace3c06fc9e/go.mod h1:8sdna3tD4D60kenwqo4sba/ruDGNJZzFsWiZTC3kCRc=
 github.com/elastic/go-elasticsearch/v8 v8.19.7 h1:fMsWcVgPDJMtyptspSmn4SDHykovo4ppaAbBNLK9mKE=
 github.com/elastic/go-elasticsearch/v8 v8.19.7/go.mod h1:jeWebApE1oFEW/hKZqx/IRYmP/aa2+WMJkOfk+AduSI=
 github.com/elastic/go-freelru v0.16.0 h1:gG2HJ1WXN2tNl5/p40JS/l59HjvjRhjyAa+oFTRArYs=

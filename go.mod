@@ -13,7 +13,7 @@ require (
 	github.com/elastic/elastic-agent-client/v7 v7.21.0
 	github.com/elastic/elastic-transport-go/v8 v8.11.0
 	github.com/elastic/gmux v0.3.3
-	github.com/elastic/go-docappender/v2 v2.16.1-0.20261218140224-3bd865b66665
+	github.com/elastic/go-docappender/v2 v2.16.1-0.20261218151838-dace3c06fc9e
 	github.com/elastic/go-freelru v0.16.0
 	github.com/elastic/go-sysinfo v1.15.5
 	github.com/elastic/go-ucfg v0.9.2
