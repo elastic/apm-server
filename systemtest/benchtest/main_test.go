@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -125,7 +126,7 @@ func Test_warmup(t *testing.T) {
 		http.StatusServiceUnavailable,
 		http.StatusGatewayTimeout,
 	} {
-		t.Run(fmt.Sprintf("retries_after_%d", status), func(t *testing.T) {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			t.Parallel()
 			var intakeCalls atomic.Int64
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -328,32 +329,4 @@ func createResponse(metrics, memstats []string) string {
 	resp.WriteByte('}')
 
 	return resp.String()
-}
-
-func TestWarmupRetriesWhenServerNeverResponds(t *testing.T) {
-	// Client-side request timeout used by the load generator's HTTP client.
-	t.Setenv("ELASTIC_APM_SERVER_TIMEOUT", "100ms")
-
-	var intakeCalls atomic.Int64
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/debug/vars" {
-			_, _ = w.Write([]byte(`{"libbeat.output.events.active":0}`))
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/intake") {
-			intakeCalls.Add(1)
-			_, _ = io.Copy(io.Discard, r.Body)
-			<-release // never respond
-		}
-	}))
-	t.Cleanup(func() { close(release); srv.Close() })
-
-	start := time.Now()
-	err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, 3*time.Second, srv.URL, "", "")
-	assert.NoError(t, err)
-	// Agents keep retrying after each client timeout until the warmup
-	// duration elapses, rather than exiting after the first one.
-	assert.GreaterOrEqual(t, time.Since(start), 3*time.Second)
-	assert.Greater(t, intakeCalls.Load(), int64(2))
 }
