@@ -332,10 +332,11 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 }
 
 func ignoreWarmupErrors(err error) bool {
-	// Service unavailable (e.g. APM Server ReadTimeout / queue full) and gateway timeout.
-	if strings.Contains(err.Error(), "unexpected server error: 503") ||
-		strings.Contains(err.Error(), "unexpected server error: 504") {
-		return true
+	// Bad gateway, service unavailable (e.g. APM Server ReadTimeout / queue full) and gateway timeout.
+	for _, code := range []string{"502", "503", "504"} {
+		if strings.Contains(err.Error(), "unexpected server error: "+code) {
+			return true
+		}
 	}
 	// General go context errors.
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)

@@ -147,6 +147,7 @@ func Test_warmup(t *testing.T) {
 }
 
 func TestIgnoreWarmupErrors(t *testing.T) {
+	assert.True(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 502")))
 	assert.True(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 503")))
 	assert.True(t, ignoreWarmupErrors(errors.New("cannot send events through transport: unexpected server error: 504")))
 	assert.True(t, ignoreWarmupErrors(fmt.Errorf("wrapped: %w", context.DeadlineExceeded)))
