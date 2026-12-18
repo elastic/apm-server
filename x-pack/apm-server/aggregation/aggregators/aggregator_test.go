@@ -6,11 +6,13 @@ package aggregators
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/netip"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -168,7 +170,7 @@ func TestAggregateBatch(t *testing.T) {
 		},
 		{
 			Samples: map[string]apmmodel.Metric{
-				"events.processed.bytes": {Value: 131250},
+				"events.processed.bytes": {Value: 20029},
 			},
 			Labels: apmmodel.StringMap{
 				apmmodel.StringMapItem{Key: "id_key", Value: string(cmID[:])},
@@ -1736,6 +1738,295 @@ func TestRunStopOrchestration(t *testing.T) {
 	})
 }
 
+func TestAggregateBatchPreAggregationMultiInterval(t *testing.T) {
+	ivls := []time.Duration{time.Minute, 10 * time.Minute, time.Hour}
+	var mu sync.Mutex
+	harvested := make(map[time.Duration]*aggregationpb.CombinedMetrics)
+
+	agg, err := New(
+		WithInMemory(true),
+		WithLimits(Limits{
+			MaxSpanGroups:                         100,
+			MaxSpanGroupsPerService:               100,
+			MaxTransactionGroups:                  100,
+			MaxTransactionGroupsPerService:        100,
+			MaxServiceTransactionGroups:           100,
+			MaxServiceTransactionGroupsPerService: 100,
+			MaxServices:                           100,
+		}),
+		WithAggregationIntervals(ivls),
+		WithHarvestDelay(time.Hour),
+		WithLogger(zap.NewNop()),
+		WithProcessor(func(_ context.Context, _ CombinedMetricsKey, cm *aggregationpb.CombinedMetrics, ivl time.Duration) error {
+			mu.Lock()
+			defer mu.Unlock()
+			harvested[ivl] = cm.CloneVT()
+			return nil
+		}),
+	)
+	require.NoError(t, err)
+
+	t1 := time.Date(2026, 12, 15, 12, 5, 30, 0, time.UTC)
+	t2 := time.Date(2026, 12, 15, 12, 14, 20, 0, time.UTC)
+	t3 := time.Date(2026, 12, 15, 12, 14, 50, 0, time.UTC)
+	batch := modelpb.Batch{
+		{
+			Timestamp: modelpb.FromTime(t1),
+			Event:     &modelpb.Event{Outcome: "success", Duration: uint64(10 * time.Millisecond), Received: modelpb.FromTime(t1)},
+			Service:   &modelpb.Service{Name: "svc-a"},
+			Transaction: &modelpb.Transaction{
+				Name:                "GET /items",
+				Type:                "request",
+				RepresentativeCount: 1,
+			},
+		},
+		{
+			Timestamp: modelpb.FromTime(t2),
+			Event:     &modelpb.Event{Outcome: "success", Duration: uint64(20 * time.Millisecond), Received: modelpb.FromTime(t2)},
+			Service:   &modelpb.Service{Name: "svc-a"},
+			Transaction: &modelpb.Transaction{
+				Name:                "GET /items",
+				Type:                "request",
+				RepresentativeCount: 1,
+			},
+		},
+		{
+			Timestamp: modelpb.FromTime(t3),
+			Event:     &modelpb.Event{Outcome: "success", Duration: uint64(30 * time.Millisecond), Received: modelpb.FromTime(t3)},
+			Service:   &modelpb.Service{Name: "svc-a"},
+			Span: &modelpb.Span{
+				Name:                "SELECT",
+				Type:                "db",
+				RepresentativeCount: 1,
+				DestinationService:  &modelpb.DestinationService{Resource: "pg"},
+			},
+		},
+	}
+
+	cmID := EncodeToCombinedMetricsKeyID(t, "ivl1")
+	require.NoError(t, agg.AggregateBatch(context.Background(), cmID, &batch))
+	require.NoError(t, agg.Close(context.Background()))
+
+	require.Len(t, harvested, 3)
+
+	timestampsFor := func(cm *aggregationpb.CombinedMetrics) []time.Time {
+		ts := make([]time.Time, 0, len(cm.ServiceMetrics))
+		for _, ksm := range cm.ServiceMetrics {
+			ts = append(ts, modelpb.ToTime(ksm.Key.Timestamp).UTC())
+		}
+		sort.Slice(ts, func(i, j int) bool { return ts[i].Before(ts[j]) })
+		return ts
+	}
+
+	for _, ivl := range ivls {
+		cm := harvested[ivl]
+		require.NotNil(t, cm)
+		assert.Equal(t, float64(len(batch)), cm.EventsTotal)
+		assert.Equal(t, modelpb.FromTime(t3), cm.YoungestEventTimestamp)
+	}
+
+	assert.Equal(t, []time.Time{
+		time.Date(2026, 12, 15, 12, 5, 0, 0, time.UTC),
+		time.Date(2026, 12, 15, 12, 14, 0, 0, time.UTC),
+	}, timestampsFor(harvested[time.Minute]))
+	assert.Equal(t, []time.Time{
+		time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 15, 12, 10, 0, 0, time.UTC),
+	}, timestampsFor(harvested[10*time.Minute]))
+	assert.Equal(t, []time.Time{
+		time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC),
+	}, timestampsFor(harvested[time.Hour]))
+}
+
+func TestAggregateBatchPreAggregationMultiPartition(t *testing.T) {
+	limits := Limits{
+		MaxSpanGroups:                         1000,
+		MaxSpanGroupsPerService:               100,
+		MaxTransactionGroups:                  1000,
+		MaxTransactionGroupsPerService:        100,
+		MaxServiceTransactionGroups:           1000,
+		MaxServiceTransactionGroupsPerService: 100,
+		MaxServices:                           100,
+	}
+
+	ts := time.Date(2026, 12, 15, 12, 34, 56, 0, time.UTC)
+	batch := make(modelpb.Batch, 0, 80)
+	for i := 0; i < 40; i++ {
+		batch = append(batch,
+			&modelpb.APMEvent{
+				Timestamp: modelpb.FromTime(ts),
+				Event:     &modelpb.Event{Outcome: "success", Duration: uint64(15 * time.Millisecond), Received: modelpb.FromTime(ts.Add(time.Duration(i) * time.Millisecond))},
+				Service:   &modelpb.Service{Name: fmt.Sprintf("svc-%d", i%4)},
+				Transaction: &modelpb.Transaction{
+					Name:                fmt.Sprintf("tx-%d", i%10),
+					Type:                fmt.Sprintf("type-%d", i%3),
+					RepresentativeCount: 1,
+					DroppedSpansStats: []*modelpb.DroppedSpanStats{{
+						DestinationServiceResource: fmt.Sprintf("dst-%d", i%5),
+						Outcome:                    "success",
+						Duration:                   &modelpb.AggregatedDuration{Count: 2, Sum: uint64(10 * time.Millisecond)},
+					}},
+				},
+			},
+			&modelpb.APMEvent{
+				Timestamp: modelpb.FromTime(ts),
+				Event:     &modelpb.Event{Outcome: "success", Duration: uint64(5 * time.Millisecond), Received: modelpb.FromTime(ts)},
+				Service:   &modelpb.Service{Name: fmt.Sprintf("svc-%d", i%4)},
+				Span: &modelpb.Span{
+					Name:                fmt.Sprintf("span-%d", i%10),
+					Type:                "db",
+					RepresentativeCount: 1,
+					DestinationService:  &modelpb.DestinationService{Resource: "db-1"},
+				},
+			},
+		)
+	}
+
+	runWithPartitions := func(partitions uint16) []*aggregationpb.CombinedMetrics {
+		var mu sync.Mutex
+		var out []*aggregationpb.CombinedMetrics
+		agg, err := New(
+			WithInMemory(true),
+			WithPartitions(partitions),
+			WithLimits(limits),
+			WithAggregationIntervals([]time.Duration{time.Minute}),
+			WithHarvestDelay(time.Hour),
+			WithLogger(zap.NewNop()),
+			WithProcessor(func(_ context.Context, _ CombinedMetricsKey, cm *aggregationpb.CombinedMetrics, _ time.Duration) error {
+				mu.Lock()
+				defer mu.Unlock()
+				out = append(out, cm.CloneVT())
+				return nil
+			}),
+		)
+		require.NoError(t, err)
+		require.NoError(t, agg.AggregateBatch(context.Background(), EncodeToCombinedMetricsKeyID(t, "prt1"), &batch))
+		require.NoError(t, agg.Close(context.Background()))
+		return out
+	}
+
+	single := runWithPartitions(1)
+	require.Len(t, single, 1)
+
+	partitioned := runWithPartitions(4)
+	require.Greater(t, len(partitioned), 1)
+
+	merged := MergeCombinedMetrics(limits, partitioned...)
+	assert.InDelta(t, float64(len(batch)), merged.EventsTotal, 0.01)
+	assert.Equal(t, single[0].YoungestEventTimestamp, merged.YoungestEventTimestamp)
+	assert.Empty(t, cmp.Diff(
+		single[0], merged,
+		append(combinedMetricsSliceSorters,
+			cmpopts.EquateEmpty(),
+			cmpopts.EquateApprox(0, 0.01),
+			protocmp.Transform(),
+		)...,
+	))
+}
+
+func TestAggregateBatchPreAggregationEmptyAndEdgeCases(t *testing.T) {
+	var count atomic.Int64
+	agg, err := New(
+		WithInMemory(true),
+		WithLimits(Limits{MaxServices: 10}),
+		WithAggregationIntervals([]time.Duration{time.Minute, 10 * time.Minute}),
+		WithHarvestDelay(time.Hour),
+		WithLogger(zap.NewNop()),
+		WithProcessor(func(_ context.Context, _ CombinedMetricsKey, _ *aggregationpb.CombinedMetrics, _ time.Duration) error {
+			count.Add(1)
+			return nil
+		}),
+	)
+	require.NoError(t, err)
+
+	cmID := EncodeToCombinedMetricsKeyID(t, "edg1")
+
+	// Empty batch should succeed and not produce combined metrics.
+	require.NoError(t, agg.AggregateBatch(context.Background(), cmID, &modelpb.Batch{}))
+
+	// Cancelled context should fail fast before writing.
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.ErrorIs(t, agg.AggregateBatch(cancelledCtx, cmID, newTestMultiEventBatchForBenchmark(5)), context.Canceled)
+
+	require.NoError(t, agg.Close(context.Background()))
+	assert.Equal(t, int64(0), count.Load())
+
+	// Closed aggregator should return ErrAggregatorClosed.
+	assert.ErrorIs(t, agg.AggregateBatch(context.Background(), cmID, newTestMultiEventBatchForBenchmark(5)), ErrAggregatorClosed)
+}
+
+func TestAggregateBatchConcurrentWithRunAndClose(t *testing.T) {
+	var harvestedEvents atomic.Int64
+	agg, err := New(
+		WithInMemory(true),
+		WithLimits(Limits{
+			MaxSpanGroups:                         1000,
+			MaxSpanGroupsPerService:               100,
+			MaxTransactionGroups:                  1000,
+			MaxTransactionGroupsPerService:        100,
+			MaxServiceTransactionGroups:           1000,
+			MaxServiceTransactionGroupsPerService: 100,
+			MaxServices:                           100,
+		}),
+		WithAggregationIntervals([]time.Duration{time.Second}),
+		WithLogger(zap.NewNop()),
+		WithProcessor(func(_ context.Context, _ CombinedMetricsKey, cm *aggregationpb.CombinedMetrics, _ time.Duration) error {
+			harvestedEvents.Add(int64(cm.EventsTotal))
+			return nil
+		}),
+	)
+	require.NoError(t, err)
+
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- agg.Run(context.Background())
+	}()
+
+	const (
+		workers   = 8
+		batchSize = 50
+	)
+	batch := newTestMultiEventBatchForBenchmark(batchSize)
+	cmID := EncodeToCombinedMetricsKeyID(t, "cnc1")
+
+	stopWriters := make(chan struct{})
+	var acceptedEvents atomic.Int64
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stopWriters:
+					return
+				default:
+				}
+				err := agg.AggregateBatch(context.Background(), cmID, batch)
+				if errors.Is(err, ErrAggregatorClosed) {
+					return
+				}
+				if err != nil {
+					t.Errorf("unexpected AggregateBatch error: %v", err)
+					return
+				}
+				acceptedEvents.Add(batchSize)
+			}
+		}()
+	}
+
+	// Let concurrent batches and periodic 1s harvests overlap.
+	time.Sleep(1500 * time.Millisecond)
+	close(stopWriters)
+	require.NoError(t, agg.Close(context.Background()))
+	wg.Wait()
+
+	assert.ErrorIs(t, <-runDone, ErrAggregatorClosed)
+	assert.Greater(t, acceptedEvents.Load(), int64(0))
+	assert.Equal(t, acceptedEvents.Load(), harvestedEvents.Load())
+}
+
 func BenchmarkAggregateCombinedMetrics(b *testing.B) {
 	gatherer, err := apmotel.NewGatherer()
 	if err != nil {
@@ -1826,6 +2117,84 @@ func BenchmarkAggregateBatchParallel(b *testing.B) {
 			}
 		}
 	})
+}
+
+func BenchmarkAggregateBatchMultiEventSerial(b *testing.B) {
+	b.ReportAllocs()
+	agg := newTestAggregator(b,
+		WithInMemory(true),
+		WithAggregationIntervals([]time.Duration{time.Minute, 10 * time.Minute, time.Hour}),
+	)
+	batch := newTestMultiEventBatchForBenchmark(200)
+	cmID := EncodeToCombinedMetricsKeyID(b, "ab01")
+	b.ResetTimer()
+
+	for i := 0; i < b.N; i++ {
+		if err := agg.AggregateBatch(context.Background(), cmID, batch); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkAggregateBatchMultiEventParallel(b *testing.B) {
+	b.ReportAllocs()
+	agg := newTestAggregator(b,
+		WithInMemory(true),
+		WithAggregationIntervals([]time.Duration{time.Minute, 10 * time.Minute, time.Hour}),
+	)
+	batch := newTestMultiEventBatchForBenchmark(200)
+	cmID := EncodeToCombinedMetricsKeyID(b, "ab01")
+	b.ResetTimer()
+
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if err := agg.AggregateBatch(context.Background(), cmID, batch); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
+func newTestMultiEventBatchForBenchmark(n int) *modelpb.Batch {
+	ts := time.Date(2026, 12, 15, 12, 34, 56, 0, time.UTC)
+	batch := make(modelpb.Batch, 0, n)
+	for i := 0; i < n; i++ {
+		if i%2 == 0 {
+			batch = append(batch, &modelpb.APMEvent{
+				Timestamp: modelpb.FromTime(ts),
+				Event: &modelpb.Event{
+					Outcome:  "success",
+					Duration: uint64(time.Duration(10+i%50) * time.Millisecond),
+					Received: modelpb.FromTime(ts),
+				},
+				Transaction: &modelpb.Transaction{
+					Name:                fmt.Sprintf("GET /api/v1/item/%d", i%10),
+					Type:                "request",
+					RepresentativeCount: 1,
+				},
+				Service: &modelpb.Service{Name: fmt.Sprintf("svc-%d", i%5)},
+			})
+		} else {
+			batch = append(batch, &modelpb.APMEvent{
+				Timestamp: modelpb.FromTime(ts),
+				Event: &modelpb.Event{
+					Outcome:  "success",
+					Duration: uint64(time.Duration(5+i%20) * time.Millisecond),
+					Received: modelpb.FromTime(ts),
+				},
+				Span: &modelpb.Span{
+					Name:                fmt.Sprintf("SELECT %d", i%10),
+					Type:                "db",
+					RepresentativeCount: 1,
+					DestinationService: &modelpb.DestinationService{
+						Resource: "postgres",
+					},
+				},
+				Service: &modelpb.Service{Name: fmt.Sprintf("svc-%d", i%5)},
+			})
+		}
+	}
+	return &batch
 }
 
 func newTestAggregator(tb testing.TB, opts ...Option) *Aggregator {

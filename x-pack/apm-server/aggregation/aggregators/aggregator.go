@@ -123,7 +123,16 @@ func (a *Aggregator) AggregateBatch(
 	id [16]byte,
 	b *modelpb.Batch,
 ) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-a.closed:
+		return ErrAggregatorClosed
+	default:
+	}
+
 	cmIDAttrs := a.cfg.CombinedMetricsIDToKVs(id)
+	records, errs := a.preAggregateBatch(id, b)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -136,23 +145,21 @@ func (a *Aggregator) AggregateBatch(
 	default:
 	}
 
-	var (
-		errs                    []error
-		successBytes, failBytes int64
-	)
+	var successBytes, failBytes int64
 	cmk := CombinedMetricsKey{ID: id}
-	for _, ivl := range a.cfg.AggregationIntervals {
-		cmk.ProcessingTime = a.processingTime.Truncate(ivl)
-		cmk.Interval = ivl
-		for _, e := range *b {
-			bytesIn, err := a.aggregateAPMEvent(ctx, cmk, e)
-			if err != nil {
-				errs = append(errs, err)
-				failBytes += int64(bytesIn)
-			} else {
-				successBytes += int64(bytesIn)
-			}
+	for _, rec := range records {
+		cmk.Interval = rec.interval
+		cmk.ProcessingTime = a.processingTime.Truncate(rec.interval)
+		cmk.PartitionID = rec.partitionID
+		bytesIn, err := a.aggregateEncoded(cmk, rec.data)
+		if err != nil {
+			errs = append(errs, err)
+			failBytes += int64(bytesIn)
+		} else {
+			successBytes += int64(bytesIn)
 		}
+	}
+	for _, ivl := range a.cfg.AggregationIntervals {
 		a.cachedEvents.add(ivl, id, float64(len(*b)))
 	}
 
@@ -167,6 +174,129 @@ func (a *Aggregator) AggregateBatch(
 		attribute.NewSet(append(cmIDAttrs, telemetry.WithSuccess())...),
 	))
 	return err
+}
+
+type preAggregatedRecord struct {
+	interval    time.Duration
+	partitionID uint16
+	data        []byte
+}
+
+// preAggregateBatch converts and pre-aggregates all events in b per interval
+// and partition without holding a.mu. Event conversion only depends on
+// immutable aggregator configuration (AggregationIntervals, Partitions, Limits)
+// and not on a.processingTime; the ProcessingTime key field is stamped later
+// while holding a.mu.
+func (a *Aggregator) preAggregateBatch(
+	id [16]byte,
+	b *modelpb.Batch,
+) ([]preAggregatedRecord, []error) {
+	if len(*b) == 0 {
+		return nil, nil
+	}
+
+	var errs []error
+	records := make([]preAggregatedRecord, 0, len(a.cfg.AggregationIntervals))
+
+	if len(*b) == 1 {
+		e := (*b)[0]
+		for _, ivl := range a.cfg.AggregationIntervals {
+			unpartitionedKey := CombinedMetricsKey{ID: id, Interval: ivl}
+			err := EventToCombinedMetrics(e, unpartitionedKey, a.cfg.Partitions, func(
+				k CombinedMetricsKey,
+				cm *aggregationpb.CombinedMetrics,
+			) error {
+				data, err := cm.MarshalVT()
+				if err != nil {
+					return fmt.Errorf("failed to marshal combined metrics: %w", err)
+				}
+				records = append(records, preAggregatedRecord{
+					interval:    ivl,
+					partitionID: k.PartitionID,
+					data:        data,
+				})
+				return nil
+			})
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to aggregate combined metrics: %w", err))
+			}
+		}
+		return records, errs
+	}
+
+	for _, ivl := range a.cfg.AggregationIntervals {
+		unpartitionedKey := CombinedMetricsKey{ID: id, Interval: ivl}
+		if a.cfg.Partitions == 1 {
+			merger := combinedMetricsMerger{
+				limits:      a.cfg.Limits,
+				constraints: newConstraints(a.cfg.Limits),
+			}
+			var hasMetrics bool
+			for _, e := range *b {
+				err := EventToCombinedMetrics(e, unpartitionedKey, 1, func(
+					_ CombinedMetricsKey,
+					cm *aggregationpb.CombinedMetrics,
+				) error {
+					merger.merge(cm)
+					hasMetrics = true
+					return nil
+				})
+				if err != nil {
+					errs = append(errs, fmt.Errorf("failed to aggregate combined metrics: %w", err))
+				}
+			}
+			if !hasMetrics {
+				continue
+			}
+			data, err := merger.metrics.ToProto().MarshalVT()
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to marshal combined metrics: %w", err))
+				continue
+			}
+			records = append(records, preAggregatedRecord{
+				interval:    ivl,
+				partitionID: 0,
+				data:        data,
+			})
+			continue
+		}
+
+		partitionMergers := make(map[uint16]*combinedMetricsMerger)
+		for _, e := range *b {
+			err := EventToCombinedMetrics(e, unpartitionedKey, a.cfg.Partitions, func(
+				k CombinedMetricsKey,
+				cm *aggregationpb.CombinedMetrics,
+			) error {
+				merger, ok := partitionMergers[k.PartitionID]
+				if !ok {
+					merger = &combinedMetricsMerger{
+						limits:      a.cfg.Limits,
+						constraints: newConstraints(a.cfg.Limits),
+					}
+					partitionMergers[k.PartitionID] = merger
+				}
+				merger.merge(cm)
+				return nil
+			})
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to aggregate combined metrics: %w", err))
+			}
+		}
+		for partID, merger := range partitionMergers {
+			data, err := merger.metrics.ToProto().MarshalVT()
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to marshal combined metrics: %w", err))
+				continue
+			}
+			records = append(records, preAggregatedRecord{
+				interval:    ivl,
+				partitionID: partID,
+				data:        data,
+			})
+		}
+	}
+
+	return records, errs
 }
 
 // AggregateCombinedMetrics aggregates partial metrics into a bigger aggregate.
@@ -346,22 +476,38 @@ func (a *Aggregator) Close(ctx context.Context) error {
 	return nil
 }
 
-func (a *Aggregator) aggregateAPMEvent(
-	ctx context.Context,
+// aggregateEncoded writes pre-marshaled combined metrics for a given key to
+// the active pebble batch and returns the number of bytes ingested.
+func (a *Aggregator) aggregateEncoded(
 	cmk CombinedMetricsKey,
-	e *modelpb.APMEvent,
+	data []byte,
 ) (int, error) {
-	var totalBytesIn int
-	aggregateFunc := func(k CombinedMetricsKey, m *aggregationpb.CombinedMetrics) error {
-		bytesIn, err := a.aggregate(ctx, k, m)
-		totalBytesIn += bytesIn
-		return err
+	if a.batch == nil {
+		// Batch is backed by a sync pool. After each commit we will release the batch
+		// back to the pool by calling Batch#Close and subsequently acquire a new batch.
+		a.batch = a.db.NewBatch()
 	}
-	err := EventToCombinedMetrics(e, cmk, a.cfg.Partitions, aggregateFunc)
-	if err != nil {
-		return 0, fmt.Errorf("failed to aggregate combined metrics: %w", err)
+
+	op := a.batch.MergeDeferred(cmk.SizeBinary(), len(data))
+	if err := cmk.MarshalBinaryToSizedBuffer(op.Key); err != nil {
+		return 0, fmt.Errorf("failed to marshal combined metrics key: %w", err)
 	}
-	return totalBytesIn, nil
+	copy(op.Value, data)
+	if err := op.Finish(); err != nil {
+		return 0, fmt.Errorf("failed to finalize merge operation: %w", err)
+	}
+
+	bytesIn := len(data)
+	if a.batch.Len() >= dbCommitThresholdBytes {
+		if err := a.batch.Commit(a.writeOptions); err != nil {
+			return bytesIn, fmt.Errorf("failed to commit pebble batch: %w", err)
+		}
+		if err := a.batch.Close(); err != nil {
+			return bytesIn, fmt.Errorf("failed to close pebble batch: %w", err)
+		}
+		a.batch = nil
+	}
+	return bytesIn, nil
 }
 
 // aggregate aggregates combined metrics for a given key and returns
