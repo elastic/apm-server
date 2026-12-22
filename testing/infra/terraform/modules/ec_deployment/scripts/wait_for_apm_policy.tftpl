@@ -1,0 +1,21 @@
+#!/bin/bash
+#
+# This script waits until the APM integration policy is available in Fleet.
+
+set -euo pipefail
+
+KIBANA_ENDPOINT=${kibana_url}/api/fleet/package_policies/elastic-cloud-apm
+KIBANA_AUTH=elastic:${elastic_password}
+
+# Wait up to 5 minutes (30 attempts, 10 seconds apart).
+for i in $(seq 1 30); do
+  if curl -s -u $${KIBANA_AUTH} $${KIBANA_ENDPOINT} | jq -e '.item.inputs' > /dev/null; then
+    echo "APM policy is available."
+    exit 0
+  fi
+  echo "Waiting for APM policy ($${i}/30)..."
+  sleep 10
+done
+
+echo "APM policy not available after 5 minutes."
+exit 1
