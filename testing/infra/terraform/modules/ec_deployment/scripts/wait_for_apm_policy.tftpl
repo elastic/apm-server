@@ -7,15 +7,16 @@ set -euo pipefail
 KIBANA_ENDPOINT=${kibana_url}/api/fleet/package_policies/elastic-cloud-apm
 KIBANA_AUTH=elastic:${elastic_password}
 
-# Retry 30 times, 10 seconds apart.
-for i in $(seq 1 30); do
+# Retry every 10 seconds for up to 5 minutes.
+# SECONDS is a bash built-in: the number of seconds since the script started.
+while (( SECONDS < 300 )); do
   if curl -s --max-time 30 -u $${KIBANA_AUTH} $${KIBANA_ENDPOINT} | jq -e '.item.inputs' > /dev/null; then
-    echo "APM policy is available."
+    echo "APM policy is available after $${SECONDS}s."
     exit 0
   fi
-  echo "Waiting for APM policy ($${i}/30)..."
+  echo "Waiting for APM policy ($${SECONDS}s elapsed)..."
   sleep 10
 done
 
-echo "APM policy not available after 30 attempts."
+echo "APM policy not available after $${SECONDS}s."
 exit 1
