@@ -35,6 +35,11 @@
 
 https://github.com/elastic/apm-server/compare/v8.19.26\...v8.19.27[View commits]
 
+[IMPORTANT]
+====
+The 8.19.27 release contains fixes for potential security vulnerabilities. Please see our https://discuss.elastic.co/c/announcements/security-announcements/31[security advisory] for more details.
+====
+
 [float]
 ==== Added
 
