@@ -37,6 +37,10 @@ To check for security updates, go to [Security announcements for the Elastic sta
 * Fix a deadlock in Tail-Based Sampling that stops APM Server from accepting data when storage rotation runs during a paged read of trace events. ([#22144](https://github.com/elastic/apm-server/pull/22144)). For more details, refer to our known issues [page](https://www.elastic.co/docs/release-notes/apm/known-issues)
 * Fix agent configuration cache collisions between service name and environment. ([#22046](https://github.com/elastic/apm-server/pull/22046))
 
+## 9.5.9 [apm-9.5.9-release-notes]
+
+_No new features, enhancements, or fixes._
+
 ## 9.5.8 [apm-9.5.8-release-notes]
 
 ### Fixes [apm-9.5.8-fixes]
