@@ -33,11 +33,11 @@ flowchart TD
     build --> infra[Provision environment<br/>make apply]
     infra --> run[Run benchmarks<br/>autotuned or self-tuned]
     run --> index[Index results<br/>make index-benchmark-results]
-    index --> report[Export dashboard PNG<br/>upload to S3]
+    index --> report[Export dashboard PNG<br/>upload to private S3]
     report --> profile[Upload artifacts<br/>copy CPU profile]
     profile --> pgo[Open PGO pull request<br/>PGO export only]
     pgo --> teardown[Re-fetch EC_API_KEY<br/>destroy environment]
-    teardown --> notify[Slack notification<br/>scheduled runs only]
+    teardown --> notify[Slack file upload<br/>scheduled runs only]
 ```
 
 The job is a single sequential job, `benchmarks`. Steps marked `always()` run after failures, and the teardown runs even when earlier steps fail.
@@ -63,7 +63,7 @@ The job is a single sequential job, `benchmarks`. Steps marked `always()` run af
 | `make cat-apm-server-logs`, `make cat-moxy-logs` | Run only on failure in standalone runs. |
 | `make index-benchmark-results` | Indexes results with `gobench` into the configured Elasticsearch host. |
 | Download PNG | Exports the Kibana dashboard as `out.png` using `elastic/oblt-actions/download-kibana-dashboard`. |
-| Upload PNG | Copies the image to the `elastic-apm-server-benchmark-reports` S3 bucket. |
+| Upload PNG | Copies the image to the private `elastic-apm-server-benchmark-reports` S3 bucket (OIDC). Scheduled success posts the same PNG to `#apm-server` with `files.uploadV2` so Slack does not need a public S3 URL. |
 | Upload artifacts | Uploads `benchmark-result` and `cpu-profile` artifacts. |
 | `make cp-cpuprof` | Copies `default.pgo` from the worker. Skips with a message if the copy fails. |
 | PGO pull request | Runs [`.ci/scripts/push-pgo-pr.sh`](../../../.ci/scripts/push-pgo-pr.sh) when `PGO_EXPORT` is `true`. It uses a GitHub App token and GPG signing. |
@@ -93,7 +93,7 @@ The job is a single sequential job, `benchmarks`. Steps marked `always()` run af
 | Item | Details |
 |---|---|
 | Inputs | `runStandalone`, `enableTailSampling`, `tailSamplingStorageLimit` (default `10GB`), `tailSamplingSampleRate` (default `0.1`), `profile` (default `system-profiles/8GBx1zone-aws.tfvars`), `runOnStable`, `benchmarkAgents`, `benchmarkRun`, `warmupTime`, `pgoExport`. |
-| Outputs | `benchmark-result` and `cpu-profile` workflow artifacts. A PNG in S3. Indexed results in Elasticsearch. A pull request with the PGO profile when `pgoExport` is set. Slack messages on scheduled runs. |
+| Outputs | `benchmark-result` and `cpu-profile` workflow artifacts. A PNG in private S3. Indexed results in Elasticsearch. A pull request with the PGO profile when `pgoExport` is set. Slack file upload (with links) on scheduled success. |
 | Permissions | Workflow: `contents: read`. Job: `contents: write` and `id-token: write`. The GitHub App token requests `contents: write` and `pull-requests: write`. |
 | Secrets | See the At a glance table. Secret values are never written to the docs. |
 | External access | Google Cloud, AWS, Elastic Container registry, Elastic Cloud, Slack, S3, and GitHub App APIs. |
