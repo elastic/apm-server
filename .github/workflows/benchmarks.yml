@@ -249,14 +249,12 @@ jobs:
           fi
 
       - name: Upload PNG to AWS S3
-        id: s3-upload-png
         working-directory: "${{ github.workspace }}"
         env:
           AWS_DEFAULT_REGION: us-east-1
         run: |
           DEST_NAME="github-run-id-${{ github.run_id }}.png"
           aws s3 --debug cp ${{ env.PNG_REPORT_FILE }} s3://elastic-apm-server-benchmark-reports/${DEST_NAME}
-          echo "png_report_url=https://elastic-apm-server-benchmark-reports.s3.amazonaws.com/${DEST_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload benchmark result
         uses: actions/upload-artifact@v7
@@ -336,62 +334,22 @@ jobs:
           channel-id: "#apm-server"
           message: Nightly APM Server benchmarks failed! SDH Duty assignee, please have a look and follow this <https://github.com/elastic/observability-dev/blob/main/docs/apm/apm-server/runbooks/benchmarks.md|Runbook>!
 
-      # Notify result to Slack only on schedule (nightly run)
-      - if: github.event_name == 'schedule'
-        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
+      # Notify result to Slack only on schedule. Upload the PNG with the bot token
+      # so Slack can show it without a public S3 URL (files:write required on the app).
+      - name: Notify Slack of benchmark success
+        if: success() && github.event_name == 'schedule'
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
-          method: chat.postMessage
+          errors: true
+          method: files.uploadV2
           token: ${{ secrets.SLACK_BOT_TOKEN }}
           payload: |
-            {
-                "channel":  "#apm-server",
-                "text": "${{ github.event_name == 'schedule' && 'Nightly' || '' }} APM Server benchmarks succesfully executed!",
-                "blocks": [
-                    {
-                        "type": "section",
-                        "text": {
-                            "type": "mrkdwn",
-                            "text": "${{ github.event_name == 'schedule' && 'Nightly' || '' }} APM Server benchmarks succesfully executed!"
-                        },
-                        "accessory": {
-                            "type": "button",
-                            "style": "primary",
-                            "text": {
-                                "type": "plain_text",
-                                "text": "Workflow Run #${{ github.run_id }}",
-                                "emoji": true
-                            },
-                            "url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
-                            "action_id": "workflow-run-button"
-                        }
-                    },
-                    {
-                        "type": "image",
-                        "image_url": "${{ steps.s3-upload-png.outputs.png_report_url }}",
-                        "alt_text": "kibana-png-report"
-                    },
-                    {
-                        "type": "actions",
-                        "elements": [
-                            {
-                                "type": "button",
-                                "text": {
-                                    "type": "plain_text",
-                                    "text": "Benchmarks dashboard"
-                                },
-                                "url": "${{ secrets.KIBANA_BENCH_DASHBOARD }}",
-                                "action_id": "kibana-dashboard-button"
-                            },
-                            {
-                                "type": "button",
-                                "text": {
-                                    "type": "plain_text",
-                                    "text": "Elastic Cloud deployment"
-                                },
-                                "url": "${{ steps.deploy.outputs.admin_console_url }}",
-                                "action_id": "admin-console-button"
-                            }
-                        ]
-                    }
-                ]
-            }
+            channel_id: C95SB62AG
+            initial_comment: >-
+              Nightly APM Server benchmarks successfully executed!
+              <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Workflow Run #${{ github.run_id }}>
+              · <${{ secrets.KIBANA_BENCH_DASHBOARD }}|Benchmarks dashboard>
+              · <${{ steps.deploy.outputs.admin_console_url }}|Elastic Cloud deployment>
+            file: ${{ github.workspace }}/${{ env.PNG_REPORT_FILE }}
+            filename: github-run-id-${{ github.run_id }}.png
+            title: kibana-png-report
