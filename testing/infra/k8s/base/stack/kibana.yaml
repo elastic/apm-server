@@ -4,7 +4,7 @@ metadata:
   name: kibana
 spec:
   # TODO: replace with a pinned version such as 9.0.0-aaaaaaaa-SNAPSHOT
-  version: 9.7.0-0f4ed066-SNAPSHOT
+  version: 9.7.0-5ea65057-SNAPSHOT
   count: 1
   elasticsearchRef:
     name: elasticsearch
