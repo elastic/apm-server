@@ -1,6 +1,6 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
 
 KIBANA_ENDPOINT=${kibana_url}/api/fleet/package_policies/elastic-cloud-apm
 KIBANA_AUTH=elastic:${elastic_password}
