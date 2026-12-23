@@ -330,15 +330,10 @@ jobs:
           channel-id: "#apm-server"
           message: Nightly APM Server benchmarks failed! SDH Duty assignee, please have a look and follow this <https://github.com/elastic/observability-dev/blob/main/docs/apm/apm-server/runbooks/benchmarks.md|Runbook>!
 
-<<<<<<< HEAD
-      # Notify result to Slack only on schedule (nightly run)
-      - if: github.event_name == 'schedule'
-=======
       # Notify result to Slack only on schedule. Upload the PNG with the bot token
       # so Slack can show it without a public S3 URL (files:write required on the app).
       - name: Notify Slack of benchmark success
         if: success() && github.event_name == 'schedule'
->>>>>>> cf3a37d (ci: post benchmark PNG to Slack via files.uploadV2 (#22798))
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           errors: true
