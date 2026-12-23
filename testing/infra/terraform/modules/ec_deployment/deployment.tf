@@ -130,6 +130,15 @@ locals {
   secret_token_file = "${path.cwd}/secret_token_value.json"
 }
 
+resource "local_file" "wait_for_apm_policy" {
+  count = var.integrations_server ? 1 : 0
+  content = templatefile("${path.module}/scripts/wait_for_apm_policy.tftpl", {
+    kibana_url       = ec_deployment.deployment.kibana.0.https_endpoint,
+    elastic_password = ec_deployment.deployment.elasticsearch_password,
+  })
+  filename = "${path.cwd}/scripts/wait_for_apm_policy.sh"
+}
+
 resource "local_file" "secret_token" {
   count = var.integrations_server ? 1 : 0
   content = templatefile("${path.module}/scripts/secret_token.tftpl", {
@@ -161,7 +170,21 @@ resource "local_file" "custom_apm_integration_pkg" {
   filename = "${path.cwd}/scripts/custom-apm-integration-pkg.sh"
 }
 
+resource "null_resource" "wait_for_apm_policy" {
+  count = var.integrations_server ? 1 : 0
+  triggers = {
+    deployment_id = ec_deployment.deployment.id
+    shell_hash    = local_file.wait_for_apm_policy.0.id
+  }
+  provisioner "local-exec" {
+    command     = "scripts/wait_for_apm_policy.sh"
+    interpreter = ["/bin/bash", "-c"]
+    working_dir = path.cwd
+  }
+}
+
 resource "null_resource" "enable_features" {
+  depends_on = [null_resource.wait_for_apm_policy]
   triggers = {
     shell_hash          = local_file.enable_features.id
     integrations_server = var.integrations_server
@@ -174,7 +197,8 @@ resource "null_resource" "enable_features" {
 }
 
 resource "null_resource" "secret_token" {
-  count = var.integrations_server ? 1 : 0
+  count      = var.integrations_server ? 1 : 0
+  depends_on = [null_resource.wait_for_apm_policy]
   triggers = {
     deployment_id = ec_deployment.deployment.id
     shell_hash    = local_file.secret_token.0.id
