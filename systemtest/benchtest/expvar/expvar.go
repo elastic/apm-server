@@ -20,14 +20,70 @@ package expvar
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"runtime"
 	"time"
+
+	"go.uber.org/zap"
 )
 
 const (
 	cloudProxyHeader = "x-found-handling-instance"
 )
+
+// failurePolicy controls how many failed expvar queries are tolerated.
+type failurePolicy struct {
+	// maxConsecutive is the number of failed queries in a row that stops
+	// the queries. A successful query resets the count.
+	maxConsecutive int
+	// pause is the time to wait after a failed query.
+	pause time.Duration
+}
+
+// defaultFailurePolicy tolerates short network problems. It does not
+// tolerate long outages, because the benchmark results would be misleading.
+var defaultFailurePolicy = failurePolicy{
+	maxConsecutive: 3,
+	pause:          time.Second,
+}
+
+// failureCounter counts the failed expvar queries in a row, as defined by
+// a failurePolicy.
+type failureCounter struct {
+	policy failurePolicy
+	logger *zap.Logger
+	count  int
+}
+
+// fail records a failed query. When the number of failed queries in a row
+// reaches policy.maxConsecutive, fail returns an error. Otherwise, fail logs
+// err, waits for policy.pause and returns nil. If ctx is done during the
+// pause, fail returns ctx.Err().
+func (f *failureCounter) fail(ctx context.Context, err error) error {
+	f.count++
+	if f.count >= f.policy.maxConsecutive {
+		return fmt.Errorf("%d consecutive expvar queries failed: %w", f.count, err)
+	}
+	f.logger.Warn("expvar query failed",
+		zap.Error(err),
+		zap.Int("consecutive_failures", f.count),
+		zap.Int("max_consecutive_failures", f.policy.maxConsecutive),
+	)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(f.policy.pause):
+		return nil
+	}
+}
+
+// reset records a successful query.
+func (f *failureCounter) reset() {
+	f.count = 0
+}
 
 // TODO(axw) reuse apmservertest.Expvar, expose function(s) for fetching
 // from APM Server given a URL.
@@ -75,6 +131,7 @@ type LibbeatStats struct {
 	TotalEvents    int64 `json:"libbeat.output.events.total"`
 	Goroutines     int64 `json:"beat.runtime.goroutines"`
 	RSSMemoryBytes int64 `json:"beat.memstats.rss"`
+	UptimeMillis   int64 `json:"beat.info.uptime.ms"`
 }
 
 type TailSamplingStats struct {
@@ -82,7 +139,7 @@ type TailSamplingStats struct {
 	TBSVlogSize int64 `json:"apm-server.sampling.tail.storage.value_log_size"`
 }
 
-func queryExpvar(ctx context.Context, out *expvar, srv string) error {
+func queryExpvar(ctx context.Context, out *expvar, srv string, stats *requestStats) error {
 	req, err := http.NewRequest("GET", srv+"/debug/vars", nil)
 	if err != nil {
 		return err
@@ -101,7 +158,9 @@ func queryExpvar(ctx context.Context, out *expvar, srv string) error {
 		// For example, if we push too hard and it falls out of the LB, the beats
 		// ID will change if the APM Server process is restarted, resulting in
 		// some stats never being updated.
+		start := time.Now()
 		id, err := doExpvar(req, &tmp)
+		stats.observe(time.Since(start), err)
 		if err != nil {
 			return err
 		}
@@ -117,12 +176,14 @@ func queryExpvar(ctx context.Context, out *expvar, srv string) error {
 		}
 	}
 
-	var result expvar
+	result := expvar{LibbeatStats: LibbeatStats{UptimeMillis: math.MaxInt64}}
 	for _, s := range agg {
 		aggregateMemStats(s.MemStats, &result.MemStats)
 		aggregateResponseStats(s.ElasticResponseStats, &result.ElasticResponseStats)
 		aggregateOTLPResponseStats(s.OTLPResponseStats, &result.OTLPResponseStats)
 		aggregateLibbeatStats(s.LibbeatStats, &result.LibbeatStats)
+		// The lowest uptime shows a restart of any instance.
+		result.UptimeMillis = min(result.UptimeMillis, s.UptimeMillis)
 		aggregateTailSamplingStats(s.TailSamplingStats, &result.TailSamplingStats)
 		result.UncompressedBytes += s.UncompressedBytes
 		result.AvailableBulkRequests += s.AvailableBulkRequests
@@ -137,6 +198,12 @@ func doExpvar(req *http.Request, out *expvar) (string, error) {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		// Include the start of the body to help troubleshooting, for example
+		// a 502 response from the Elastic Cloud proxy.
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", fmt.Errorf("unexpected status code %d: %s", resp.StatusCode, body)
+	}
 	id := resp.Header.Get(cloudProxyHeader)
 	err = json.NewDecoder(resp.Body).Decode(out)
 	return id, err
@@ -144,10 +211,15 @@ func doExpvar(req *http.Request, out *expvar) (string, error) {
 
 // WaitUntilServerInactive blocks until one of the conditions occurs:
 // * APM Server is inactive (has no "active" events on the output buffer).
-// * HTTP call returns with an error
+// * Queries fail maxConsecutive times in a row (see defaultFailurePolicy).
 // * Context is done.
-func WaitUntilServerInactive(ctx context.Context, server string) error {
+func WaitUntilServerInactive(ctx context.Context, server string, logger *zap.Logger) error {
+	return waitUntilServerInactive(ctx, server, logger, defaultFailurePolicy)
+}
+
+func waitUntilServerInactive(ctx context.Context, server string, logger *zap.Logger, policy failurePolicy) error {
 	result := expvar{LibbeatStats: LibbeatStats{ActiveEvents: 1}}
+	failures := failureCounter{policy: policy, logger: logger}
 	// Avoid a busy loop querying the expvar endpoint by using a ticker.
 	// 100ms is completely arbitrary.
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -158,9 +230,16 @@ func WaitUntilServerInactive(ctx context.Context, server string) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := queryExpvar(ctx, &result, server); err != nil {
-				return err
+			if err := queryExpvar(ctx, &result, server, nil); err != nil {
+				if ctx.Err() != nil {
+					return err
+				}
+				if err := failures.fail(ctx, err); err != nil {
+					return err
+				}
+				continue
 			}
+			failures.reset()
 		}
 	}
 	return nil

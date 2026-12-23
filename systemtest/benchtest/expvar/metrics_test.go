@@ -22,10 +22,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -182,4 +184,139 @@ func getTestServer(t *testing.T, resChan <-chan string, timeout time.Duration) *
 			}
 		}),
 	)
+}
+
+// testFailurePolicy has a short pause to keep the tests fast.
+var testFailurePolicy = failurePolicy{maxConsecutive: 3, pause: 10 * time.Millisecond}
+
+// scriptedServer returns an expvar test server. For each request to
+// /debug/vars, respond receives the 0-based request number and returns the
+// response body, or ok=false to return 502 Bad Gateway.
+//
+// With one APM Server instance, one query sends 12 requests.
+func scriptedServer(t *testing.T, respond func(n int64) (body string, ok bool)) string {
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := respond(requests.Add(1) - 1)
+		if !ok {
+			w.WriteHeader(http.StatusBadGateway)
+			w.Write([]byte("<html>502 Bad Gateway</html>"))
+			return
+		}
+		w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func goroutines(n int) string {
+	return fmt.Sprintf(`{"beat.runtime.goroutines": %d}`, n)
+}
+
+func TestCollectorToleratesFailedQueries(t *testing.T) {
+	// The first query succeeds. Then each request fails once, which fails
+	// one query in every two. Then the server returns a new value.
+	serverURL := scriptedServer(t, func(n int64) (string, bool) {
+		switch {
+		case n < 12:
+			return goroutines(1), true
+		case n < 40:
+			return goroutines(1), n%13 != 0
+		default:
+			return goroutines(7), true
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := startNewCollector(ctx, serverURL, 10*time.Millisecond, zaptest.NewLogger(t), testFailurePolicy)
+	require.NoError(t, err)
+	watcher, err := c.WatchMetric(Goroutines, 7)
+	require.NoError(t, err)
+	select {
+	case ok := <-watcher:
+		assert.True(t, ok, "collector stopped instead of skipping the failed queries")
+	case <-time.After(5 * time.Second):
+		assert.Fail(t, "timed out while waiting for watcher")
+	}
+	stats := c.RequestStats()
+	assert.Greater(t, stats.FailedQueries, 0)
+	assert.Equal(t, stats.FailedQueries, stats.FailedRequests)
+	assert.Greater(t, stats.Requests, 40)
+}
+
+func TestCollectorStopsAfterConsecutiveFailedQueries(t *testing.T) {
+	// The first query succeeds. Then the server is unavailable.
+	serverURL := scriptedServer(t, func(n int64) (string, bool) {
+		return goroutines(1), n < 12
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := startNewCollector(ctx, serverURL, 10*time.Millisecond, zaptest.NewLogger(t), testFailurePolicy)
+	require.NoError(t, err)
+	watcher, err := c.WatchMetric(Goroutines, 7)
+	require.NoError(t, err)
+	select {
+	case ok := <-watcher:
+		assert.False(t, ok)
+	case <-time.After(5 * time.Second):
+		assert.Fail(t, "collector did not stop")
+	}
+	_, err = c.WatchMetric(Goroutines, 7)
+	assert.ErrorContains(t, err, "collector has stopped")
+	assert.Equal(t, 3, c.RequestStats().FailedQueries)
+}
+
+func TestCollectorDetectsRestart(t *testing.T) {
+	// The uptime decreases after the first two queries.
+	serverURL := scriptedServer(t, func(n int64) (string, bool) {
+		uptime := 60000 + n
+		if n >= 24 {
+			uptime = n
+		}
+		return fmt.Sprintf(`{"beat.info.uptime.ms": %d, "beat.runtime.goroutines": %d}`, uptime, n/12), true
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := startNewCollector(ctx, serverURL, 10*time.Millisecond, zaptest.NewLogger(t), testFailurePolicy)
+	require.NoError(t, err)
+	assert.Equal(t, 0, c.Restarts())
+	watcher, err := c.WatchMetric(Goroutines, 3)
+	require.NoError(t, err)
+	select {
+	case ok := <-watcher:
+		require.True(t, ok)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "timed out while waiting for watcher")
+	}
+	assert.Equal(t, 1, c.Restarts())
+}
+
+func TestWaitUntilServerInactive(t *testing.T) {
+	active := func(n int) string { return fmt.Sprintf(`{"libbeat.output.events.active": %d}`, n) }
+
+	t.Run("tolerates_failed_queries", func(t *testing.T) {
+		// The second and third queries fail, then APM Server is inactive.
+		serverURL := scriptedServer(t, func(n int64) (string, bool) {
+			switch {
+			case n < 12:
+				return active(10), true
+			case n < 14:
+				return "", false
+			default:
+				return active(0), true
+			}
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err := waitUntilServerInactive(ctx, serverURL, zaptest.NewLogger(t), testFailurePolicy)
+		assert.NoError(t, err)
+	})
+
+	t.Run("stops_after_consecutive_failed_queries", func(t *testing.T) {
+		serverURL := scriptedServer(t, func(int64) (string, bool) { return "", false })
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err := waitUntilServerInactive(ctx, serverURL, zaptest.NewLogger(t), testFailurePolicy)
+		assert.ErrorContains(t, err, "3 consecutive expvar queries failed: unexpected status code 502")
+	})
 }

@@ -65,7 +65,7 @@ func getLogger() (*zap.Logger, error) {
 	return c.Build()
 }
 
-func runBenchmark(f BenchmarkFunc) (testing.BenchmarkResult, bool, bool, error) {
+func runBenchmark(name string, f BenchmarkFunc) (testing.BenchmarkResult, bool, bool, error) {
 	logger, err := getLogger()
 	if err != nil {
 		return testing.BenchmarkResult{}, false, false, err
@@ -113,11 +113,21 @@ func runBenchmark(f BenchmarkFunc) (testing.BenchmarkResult, bool, bool, error) 
 			} else if status := <-watcher; !status {
 				reterr = fmt.Errorf("failed to wait for APM server to be inactive")
 				b.Error(reterr)
+			} else if restarts := collector.Restarts(); restarts > 0 {
+				// A restart resets the APM Server metrics, so the results
+				// would be misleading.
+				reterr = fmt.Errorf("APM Server restarted %d time(s) during the benchmark", restarts)
+				b.Error(reterr)
 			}
 		}
 		failed = b.Failed()
 		skipped = b.Skipped()
 	})
+	if collector != nil {
+		// testing.Benchmark calls the function more than once. The collector
+		// is from the last call, which gives the reported result.
+		logger.Info("expvar request summary", zap.String("benchmark", name), collector.RequestStats().Field())
+	}
 	if result.Extra != nil {
 		addExpvarMetrics(&result, collector, benchConfig.Detailed)
 	}
@@ -249,7 +259,7 @@ func Run(allBenchmarks ...BenchmarkFunc) error {
 			name := fullBenchmarkName(benchmark.name, agents)
 			for i := 0; i < int(benchConfig.Count); i++ {
 				profileChan := profiles.record(name)
-				result, failed, skipped, err := runBenchmark(benchmark.f)
+				result, failed, skipped, err := runBenchmark(name, benchmark.f)
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "--- FAIL: %s\n", name)
 					return fmt.Errorf("benchmark %q failed: %w", name, err)
@@ -325,7 +335,7 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 
 	ctx, cancel = context.WithTimeout(context.Background(), waitInactiveTimeout)
 	defer cancel()
-	if err := expvar.WaitUntilServerInactive(ctx, url); err != nil {
+	if err := expvar.WaitUntilServerInactive(ctx, url, logger); err != nil {
 		return fmt.Errorf("received error waiting for server inactive: %w", err)
 	}
 	return nil
