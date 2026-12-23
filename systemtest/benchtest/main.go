@@ -23,6 +23,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -30,6 +31,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -304,6 +307,10 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 
 	g, ctx := errgroup.WithContext(ctx)
 
+	// Count the ignored errors by type, to log a summary after the warm-up.
+	var ignoredMu sync.Mutex
+	ignored := make(map[string]int)
+
 	for i := 0; i < agents; i++ {
 		g.Go(func() error {
 			for {
@@ -315,9 +322,13 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 				if ctx.Err() != nil {
 					return nil
 				}
-				if !ignoreWarmupErrors(sendErr) {
+				errType := ignoredWarmupErrorType(sendErr)
+				if errType == "" {
 					return fmt.Errorf("error sending batches: %w", sendErr)
 				}
+				ignoredMu.Lock()
+				ignored[errType]++
+				ignoredMu.Unlock()
 				select {
 				case <-ctx.Done():
 					return nil
@@ -329,7 +340,9 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 
 	// If no agent successfully sent requests, return error immediately.
 	// This prevents hanging in WaitUntilServerInactive when the server never receives requests.
-	if err = g.Wait(); err != nil {
+	err = g.Wait()
+	logger.Info("warm-up ignored errors", zap.Any("ignored_errors", ignored))
+	if err != nil {
 		return fmt.Errorf("some agents failed to send batches: %v", err)
 	}
 
@@ -341,13 +354,28 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 	return nil
 }
 
-func ignoreWarmupErrors(err error) bool {
+// ignoredWarmupErrorType returns the type of err if the warm-up ignores err.
+// Otherwise, it returns an empty string.
+func ignoredWarmupErrorType(err error) string {
 	// Bad gateway, service unavailable (e.g. APM Server ReadTimeout / queue full) and gateway timeout.
 	for _, code := range []string{"502", "503", "504"} {
 		if strings.Contains(err.Error(), "unexpected server error: "+code) {
-			return true
+			return code
 		}
 	}
+	// Connections closed by the Elastic Cloud proxy or by APM Server.
+	switch {
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection_reset"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "eof"
+	}
 	// General go context errors.
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	return ""
 }
