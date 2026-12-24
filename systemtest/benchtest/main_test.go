@@ -136,7 +136,7 @@ func Test_warmup(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), testWarmupEvents, 2, 4*time.Second, srv.URL, "", "")
-		assert.Error(t, err)
+		assert.ErrorContains(t, err, "unexpected server error: 500")
 	})
 }
 
