@@ -197,6 +197,25 @@ func Test_ignoredWarmupErrorType(t *testing.T) {
 	}
 }
 
+func Test_warmupErrors(t *testing.T) {
+	start := time.Now()
+	w := newWarmupErrors(start)
+	w.add("502", start.Add(10*time.Second))
+	w.add("502", start.Add(50*time.Second))
+	w.add("deadline_exceeded", start.Add(90*time.Second))
+	w.add("502", start.Add(150*time.Second))
+
+	core, logs := observer.New(zap.InfoLevel)
+	zap.New(core).Info("warm-up ignored errors", w.fields(start.Add(4*time.Minute))...)
+
+	fields := logs.All()[0].ContextMap()
+	assert.Equal(t, map[string]int{"502": 3, "deadline_exceeded": 1}, fields["ignored_errors"])
+	assert.Equal(t, map[string][]int{
+		"502":               {2, 0, 1, 0, 0},
+		"deadline_exceeded": {0, 1, 0, 0, 0},
+	}, fields["ignored_errors_per_minute"])
+}
+
 func TestAddExpvarMetrics(t *testing.T) {
 	tests := []struct {
 		name            string

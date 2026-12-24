@@ -87,6 +87,9 @@ type Collector struct {
 	// is the number of observed decreases of the uptime.
 	lastUptime int64
 	restarts   int
+	// firstUptime is the uptime of APM Server in the first sample.
+	firstUptime int64
+	sampled     bool
 }
 
 // StartNewCollector creates a new collector and starts
@@ -129,6 +132,15 @@ func (c *Collector) Get(m Metric) AggregateStats {
 // RequestStats returns a summary of the requests to the expvar endpoint.
 func (c *Collector) RequestStats() RequestStats {
 	return c.requests.summary()
+}
+
+// UptimeAtStart returns the uptime of APM Server in the first sample of the
+// collector.
+func (c *Collector) UptimeAtStart() time.Duration {
+	c.l.Lock()
+	defer c.l.Unlock()
+
+	return time.Duration(c.firstUptime) * time.Millisecond
 }
 
 // Restarts returns the number of APM Server restarts that the collector
@@ -185,6 +197,10 @@ func (c *Collector) accumulate(e expvar) {
 	c.l.Lock()
 	defer c.l.Unlock()
 
+	if !c.sampled {
+		c.firstUptime = e.UptimeMillis
+		c.sampled = true
+	}
 	if e.UptimeMillis < c.lastUptime {
 		c.restarts++
 	}

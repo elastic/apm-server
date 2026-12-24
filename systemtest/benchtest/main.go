@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"reflect"
@@ -129,7 +130,11 @@ func runBenchmark(name string, f BenchmarkFunc) (testing.BenchmarkResult, bool, 
 	if collector != nil {
 		// testing.Benchmark calls the function more than once. The collector
 		// is from the last call, which gives the reported result.
-		logger.Info("expvar request summary", zap.String("benchmark", name), collector.RequestStats().Field())
+		logger.Info("expvar request summary",
+			zap.String("benchmark", name),
+			collector.RequestStats().Field(),
+			zap.Duration("apm_server_uptime_at_start", collector.UptimeAtStart()),
+		)
 	}
 	if result.Extra != nil {
 		addExpvarMetrics(&result, collector, benchConfig.Detailed)
@@ -314,9 +319,8 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 
 	g, ctx := errgroup.WithContext(ctx)
 
-	// Count the ignored errors by type, to log a summary after the warm-up.
-	var ignoredMu sync.Mutex
-	ignored := make(map[string]int)
+	// Count the ignored errors, to log a summary after the warm-up.
+	ignored := newWarmupErrors(time.Now())
 
 	for i := 0; i < agents; i++ {
 		g.Go(func() error {
@@ -333,9 +337,7 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 				if errType == "" {
 					return fmt.Errorf("error sending batches: %w", sendErr)
 				}
-				ignoredMu.Lock()
-				ignored[errType]++
-				ignoredMu.Unlock()
+				ignored.add(errType, time.Now())
 				select {
 				case <-ctx.Done():
 					return nil
@@ -348,7 +350,7 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 	// If no agent successfully sent requests, return error immediately.
 	// This prevents hanging in WaitUntilServerInactive when the server never receives requests.
 	err = g.Wait()
-	logger.Info("warm-up ignored errors", zap.Any("ignored_errors", ignored))
+	logger.Info("warm-up ignored errors", ignored.fields(time.Now())...)
 	if err != nil {
 		return fmt.Errorf("some agents failed to send batches: %v", err)
 	}
@@ -359,6 +361,56 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, 
 		return fmt.Errorf("received error waiting for server inactive: %w", err)
 	}
 	return nil
+}
+
+// warmupErrors counts the ignored warm-up errors by type, in total and per
+// minute since the start of the warm-up.
+type warmupErrors struct {
+	mu        sync.Mutex
+	start     time.Time
+	total     map[string]int
+	perMinute map[string][]int
+}
+
+func newWarmupErrors(start time.Time) *warmupErrors {
+	return &warmupErrors{
+		start:     start,
+		total:     make(map[string]int),
+		perMinute: make(map[string][]int),
+	}
+}
+
+// add records an error of type errType that occurred at now.
+func (w *warmupErrors) add(errType string, now time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.total[errType]++
+	minute := int(now.Sub(w.start) / time.Minute)
+	counts := w.perMinute[errType]
+	for len(counts) <= minute {
+		counts = append(counts, 0)
+	}
+	counts[minute]++
+	w.perMinute[errType] = counts
+}
+
+// fields returns the totals and the counts per minute as log fields. The
+// counts per minute of all the types have one value for each minute from
+// the start of the warm-up until now.
+func (w *warmupErrors) fields(now time.Time) []zap.Field {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	minutes := int(now.Sub(w.start)/time.Minute) + 1
+	perMinute := make(map[string][]int, len(w.perMinute))
+	for errType, counts := range w.perMinute {
+		padded := make([]int, max(minutes, len(counts)))
+		copy(padded, counts)
+		perMinute[errType] = padded
+	}
+	return []zap.Field{
+		zap.Any("ignored_errors", maps.Clone(w.total)),
+		zap.Any("ignored_errors_per_minute", perMinute),
+	}
 }
 
 // ignoredWarmupErrorType returns the type of err if the warm-up ignores err.

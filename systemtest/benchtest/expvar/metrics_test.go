@@ -280,6 +280,8 @@ func TestCollectorDetectsRestart(t *testing.T) {
 	c, err := startNewCollector(ctx, serverURL, 10*time.Millisecond, zaptest.NewLogger(t), testFailurePolicy)
 	require.NoError(t, err)
 	assert.Equal(t, 0, c.Restarts())
+	// The first query ends with request n=11.
+	assert.Equal(t, 60011*time.Millisecond, c.UptimeAtStart())
 	watcher, err := c.WatchMetric(Goroutines, 3)
 	require.NoError(t, err)
 	select {
