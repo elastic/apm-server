@@ -19,8 +19,8 @@ package middleware
 
 import (
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/elastic/beats/v7/pkg/logp"
@@ -82,10 +82,7 @@ func loggerWithRequestContext(logger *logp.Logger, c *request.Context) *logp.Log
 func loggerWithTraceContext(c *request.Context) (*logp.Logger, error) {
 	span := trace.SpanFromContext(c.Request.Context())
 	if span == nil || !span.SpanContext().IsValid() {
-		uuid, err := uuid.NewV4()
-		if err != nil {
-			return c.Logger, err
-		}
+		uuid := uuid.NewV4()
 		return c.Logger.With("http.request.id", uuid.String()), nil
 	}
 	// This request is being traced, grab its IDs to add to logs.
