@@ -79,7 +79,17 @@ type Collector struct {
 	watches map[Metric]watchItem
 	stopped bool
 
-	logger *zap.Logger
+	logger   *zap.Logger
+	policy   failurePolicy
+	requests *requestStats
+
+	// lastUptime is the last observed uptime of APM Server, and restarts
+	// is the number of observed decreases of the uptime.
+	lastUptime int64
+	restarts   int
+	// firstUptime is the uptime of APM Server in the first sample.
+	firstUptime int64
+	sampled     bool
 }
 
 // StartNewCollector creates a new collector and starts
@@ -90,11 +100,23 @@ func StartNewCollector(
 	period time.Duration,
 	logger *zap.Logger,
 ) (*Collector, error) {
+	return startNewCollector(ctx, serverURL, period, logger, defaultFailurePolicy)
+}
+
+func startNewCollector(
+	ctx context.Context,
+	serverURL string,
+	period time.Duration,
+	logger *zap.Logger,
+	policy failurePolicy,
+) (*Collector, error) {
 	c := &Collector{
-		metrics: make(map[Metric]AggregateStats),
-		watches: make(map[Metric]watchItem),
-		stopped: false,
-		logger:  logger,
+		metrics:  make(map[Metric]AggregateStats),
+		watches:  make(map[Metric]watchItem),
+		stopped:  false,
+		logger:   logger,
+		policy:   policy,
+		requests: &requestStats{},
 	}
 	return c, c.start(ctx, serverURL, period)
 }
@@ -105,6 +127,30 @@ func (c *Collector) Get(m Metric) AggregateStats {
 	defer c.l.Unlock()
 
 	return c.metrics[m]
+}
+
+// RequestStats returns a summary of the requests to the expvar endpoint.
+func (c *Collector) RequestStats() RequestStats {
+	return c.requests.summary()
+}
+
+// UptimeAtStart returns the uptime of APM Server in the first sample of the
+// collector.
+func (c *Collector) UptimeAtStart() time.Duration {
+	c.l.Lock()
+	defer c.l.Unlock()
+
+	return time.Duration(c.firstUptime) * time.Millisecond
+}
+
+// Restarts returns the number of APM Server restarts that the collector
+// observed. A restart resets the APM Server metrics, so the collected
+// metrics are not valid when Restarts returns a value larger than 0.
+func (c *Collector) Restarts() int {
+	c.l.Lock()
+	defer c.l.Unlock()
+
+	return c.restarts
 }
 
 // Delta returns the diff of a metric value from the first
@@ -150,6 +196,15 @@ func (c *Collector) WatchMetric(m Metric, expected int64) (<-chan bool, error) {
 func (c *Collector) accumulate(e expvar) {
 	c.l.Lock()
 	defer c.l.Unlock()
+
+	if !c.sampled {
+		c.firstUptime = e.UptimeMillis
+		c.sampled = true
+	}
+	if e.UptimeMillis < c.lastUptime {
+		c.restarts++
+	}
+	c.lastUptime = e.UptimeMillis
 
 	c.processMetric(Goroutines, e.Goroutines)
 	c.processMetric(Bytes, e.UncompressedBytes)
@@ -220,14 +275,14 @@ func (c *Collector) cleanup() {
 
 func (c *Collector) start(ctx context.Context, serverURL string, period time.Duration) error {
 	var first expvar
-	err := queryExpvar(ctx, &first, serverURL)
+	err := queryExpvar(ctx, &first, serverURL, c.requests)
 	if err != nil {
 		c.cleanup()
 		return err
 	}
 	c.accumulate(first)
 
-	outChan, errChan := run(ctx, serverURL, period)
+	outChan, errChan := run(ctx, serverURL, period, c.policy, c.requests, c.logger)
 	go func() {
 		defer c.cleanup()
 
@@ -246,7 +301,14 @@ func (c *Collector) start(ctx context.Context, serverURL string, period time.Dur
 	return nil
 }
 
-func run(ctx context.Context, serverURL string, period time.Duration) (<-chan expvar, <-chan error) {
+func run(
+	ctx context.Context,
+	serverURL string,
+	period time.Duration,
+	policy failurePolicy,
+	stats *requestStats,
+	logger *zap.Logger,
+) (<-chan expvar, <-chan error) {
 	outChan := make(chan expvar)
 	errChan := make(chan error)
 
@@ -257,6 +319,7 @@ func run(ctx context.Context, serverURL string, period time.Duration) (<-chan ex
 			close(outChan)
 		}()
 
+		failures := failureCounter{policy: policy, logger: logger}
 		for {
 			select {
 			case <-ctx.Done():
@@ -264,15 +327,26 @@ func run(ctx context.Context, serverURL string, period time.Duration) (<-chan ex
 			case <-ticker.C:
 				var e expvar
 				ctxWithTimeout, cancel := context.WithTimeout(ctx, period+30*time.Second)
-				err := queryExpvar(ctxWithTimeout, &e, serverURL)
+				err := queryExpvar(ctxWithTimeout, &e, serverURL, stats)
 				cancel()
 				if err != nil {
-					select {
-					case errChan <- err:
-					case <-ctx.Done():
+					if ctx.Err() != nil {
+						return
 					}
-					return
+					stats.observeFailedQuery()
+					// Skip this sample, unless too many queries failed in a row.
+					if err := failures.fail(ctx, err); err != nil {
+						if ctx.Err() == nil {
+							select {
+							case errChan <- err:
+							case <-ctx.Done():
+							}
+						}
+						return
+					}
+					continue
 				}
+				failures.reset()
 				select {
 				case outChan <- e:
 				case <-ctx.Done():

@@ -21,13 +21,18 @@ import (
 	"bufio"
 	"compress/zlib"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,6 +40,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/elastic/apm-server/systemtest/benchtest/expvar"
 )
@@ -120,6 +126,32 @@ func Test_warmup(t *testing.T) {
 		})
 	}
 
+	t.Run("logs_ignored_errors", func(t *testing.T) {
+		// The first 3 intake requests return 503, the next ones succeed.
+		var intakeRequests atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/debug/vars" {
+				_, _ = w.Write([]byte(`{"libbeat.output.events.active":0}`))
+				return
+			}
+			_, _ = io.Copy(io.Discard, r.Body)
+			if intakeRequests.Add(1) <= 3 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+		}))
+		t.Cleanup(srv.Close)
+
+		core, logs := observer.New(zap.InfoLevel)
+		err := warmup(zap.New(core), 1, 2*time.Second, srv.URL, "", "")
+		require.NoError(t, err)
+
+		entries := logs.FilterMessage("warm-up ignored errors").All()
+		require.Len(t, entries, 1)
+		assert.Equal(t, map[string]int{"503": 3}, entries[0].ContextMap()["ignored_errors"])
+	})
+
 	t.Run("fails_on_other_server_errors", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(r.URL.Path, "/intake") {
@@ -132,6 +164,56 @@ func Test_warmup(t *testing.T) {
 		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, 4*time.Second, srv.URL, "", "")
 		assert.Error(t, err)
 	})
+}
+
+func Test_ignoredWarmupErrorType(t *testing.T) {
+	// connReset has the same error chain as a failed POST to the intake
+	// endpoint when the remote end resets the connection.
+	connReset := &url.Error{Op: "Post", URL: "https://apm", Err: &net.OpError{
+		Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.ECONNRESET),
+	}}
+	// An empty errType means that the warm-up does not ignore the error.
+	for name, tc := range map[string]struct {
+		err     error
+		errType string
+	}{
+		"502":              {errors.New("cannot send batch: unexpected server error: 502"), "502"},
+		"503":              {errors.New("cannot send batch: unexpected server error: 503"), "503"},
+		"504":              {errors.New("cannot send batch: unexpected server error: 504"), "504"},
+		"connection_reset": {fmt.Errorf("cannot send batch: %w", connReset), "connection_reset"},
+		"eof":              {fmt.Errorf("cannot send batch: %w", &url.Error{Op: "Post", URL: "https://apm", Err: io.EOF}), "eof"},
+		"unexpected_eof":   {fmt.Errorf("cannot send batch: %w", io.ErrUnexpectedEOF), "eof"},
+		"deadline":         {fmt.Errorf("cannot send batch: %w", context.DeadlineExceeded), "deadline_exceeded"},
+		"canceled":         {fmt.Errorf("cannot send batch: %w", context.Canceled), "canceled"},
+		"500":              {errors.New("cannot send batch: unexpected server error: 500"), ""},
+		"403":              {errors.New("cannot send batch: unexpected client error: 403"), ""},
+		"connection_refused": {
+			fmt.Errorf("cannot send batch: %w", os.NewSyscallError("connect", syscall.ECONNREFUSED)), "",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.errType, ignoredWarmupErrorType(tc.err))
+		})
+	}
+}
+
+func Test_warmupErrors(t *testing.T) {
+	start := time.Now()
+	w := newWarmupErrors(start)
+	w.add("502", start.Add(10*time.Second))
+	w.add("502", start.Add(50*time.Second))
+	w.add("deadline_exceeded", start.Add(90*time.Second))
+	w.add("502", start.Add(150*time.Second))
+
+	core, logs := observer.New(zap.InfoLevel)
+	zap.New(core).Info("warm-up ignored errors", w.fields(start.Add(4*time.Minute))...)
+
+	fields := logs.All()[0].ContextMap()
+	assert.Equal(t, map[string]int{"502": 3, "deadline_exceeded": 1}, fields["ignored_errors"])
+	assert.Equal(t, map[string][]int{
+		"502":               {2, 0, 1, 0, 0},
+		"deadline_exceeded": {0, 1, 0, 0, 0},
+	}, fields["ignored_errors_per_minute"])
 }
 
 func TestAddExpvarMetrics(t *testing.T) {
