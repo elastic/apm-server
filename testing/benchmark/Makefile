@@ -103,11 +103,15 @@ log-benckmark-profile:
 	@echo "Benchmark run expression : $(BENCHMARK_RUN)"
 
 .PHONY: run-benchmark
+# The remote command prints the exit status of apmbench. If the status is not
+# printed, the SSH connection or the worker failed before apmbench exited.
+# For example, the status is 137 if apmbench was killed with SIGKILL.
 run-benchmark: log-benckmark-profile
 	@ssh $(SSH_OPTS) -i $(SSH_KEY) $(SSH_USER)@$(WORKER_IP) ". .envrc && bin/apmbench -run='$(BENCHMARK_RUN)' \
 	-rewrite-timestamps -rewrite-ids \
 	-benchtime=$(BENCHMARK_TIME) -count=$(BENCHMARK_COUNT) -warmup-time=$(BENCHMARK_WARMUP_TIME) \
-	-agents=$(BENCHMARK_AGENTS) -detailed=$(BENCHMARK_DETAILED) -event-rate=$(BENCHMARK_EVENT_RATE) -cpuprofile=$(BENCHMARK_CPU_OUT)" 2>&1 | tee $(BENCHMARK_RESULT)
+	-agents=$(BENCHMARK_AGENTS) -detailed=$(BENCHMARK_DETAILED) -event-rate=$(BENCHMARK_EVENT_RATE) -cpuprofile=$(BENCHMARK_CPU_OUT); \
+	rc=\$$?; echo apmbench exit status: \$$rc; exit \$$rc" 2>&1 | tee $(BENCHMARK_RESULT)
 
 .PHONY: run-benchmark-autotuned
 run-benchmark-autotuned:
