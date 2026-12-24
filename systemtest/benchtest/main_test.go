@@ -39,6 +39,12 @@ import (
 	"github.com/elastic/apm-server/systemtest/benchtest/expvar"
 )
 
+// testWarmupEvents replays only the small loadgen event files. The full set
+// sends one multi-megabyte request per file, which can take longer than the
+// warm-up duration on a loaded CI runner with -race. Then no request reaches
+// the server and the test fails.
+const testWarmupEvents = `apm-*-minimal-*.ndjson`
+
 func Test_warmup(t *testing.T) {
 	type testCase struct {
 		agents   int
@@ -114,7 +120,7 @@ func Test_warmup(t *testing.T) {
 			}))
 
 			t.Cleanup(srv.Close)
-			err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), c.agents, c.duration, srv.URL, "")
+			err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), testWarmupEvents, c.agents, c.duration, srv.URL, "")
 			assert.NoError(t, err)
 			assert.Greater(t, received.Load(), uint64(c.agents))
 		})
@@ -129,8 +135,8 @@ func Test_warmup(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, 4*time.Second, srv.URL, "")
-		assert.Error(t, err)
+		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), testWarmupEvents, 2, 4*time.Second, srv.URL, "")
+		assert.ErrorContains(t, err, "unexpected server error: 500")
 	})
 }
 
