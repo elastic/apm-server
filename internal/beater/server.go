@@ -234,16 +234,46 @@ func (s server) run(ctx context.Context) error {
 	})
 	g.Go(func() error {
 		<-ctx.Done()
-		s.grpcServer.GracefulStop()
+		// gRPC and HTTP share one shutdown_timeout deadline and drain
+		// concurrently, so a stuck gRPC RPC cannot shorten HTTP's grace
+		// period, and reload overlap is capped by shutdown_timeout.
 		stopctx, cancel := context.WithTimeout(context.Background(), s.cfg.ShutdownTimeout)
 		defer cancel()
+		grpcDone := make(chan struct{})
+		go func() {
+			defer close(grpcDone)
+			s.stopGRPC(stopctx)
+		}()
 		s.httpServer.stop(stopctx)
+		<-grpcDone
 		return nil
 	})
 	if err := g.Wait(); err != http.ErrServerClosed {
 		return err
 	}
 	return nil
+}
+
+// stopGRPC gracefully stops the gRPC server, waiting for in-flight RPCs
+// to finish. If ctx is done first, it calls Stop to abort the remaining
+// RPCs, so that a stuck RPC cannot hold the server up indefinitely.
+func (s server) stopGRPC(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		s.grpcServer.GracefulStop()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return
+	case <-ctx.Done():
+	}
+	s.logger.Warn("gRPC graceful stop did not finish within shutdown_timeout, forcing stop")
+	// On some grpc-go versions Stop blocks until in-flight handlers return,
+	// so it runs in its own goroutine and stopGRPC does not wait for it. A
+	// handler that ignores cancellation keeps that goroutine alive until it
+	// returns; nothing here can reclaim it without reintroducing an unbounded wait.
+	go s.grpcServer.Stop()
 }
 
 func newAgentConfigFetcher(
