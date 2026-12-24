@@ -251,7 +251,12 @@ func Run(allBenchmarks ...BenchmarkFunc) error {
 		serverURL := loadgencfg.Config.ServerURL.String()
 		secretToken := loadgencfg.Config.SecretToken
 		apiKey := loadgencfg.Config.APIKey
-		if err := warmup(zap.NewNop(), agents, benchConfig.WarmupTime, serverURL, secretToken, apiKey); err != nil {
+		logger, err := getLogger()
+		if err != nil {
+			return err
+		}
+		logger = logger.WithOptions(zap.IncreaseLevel(zap.InfoLevel))
+		if err := warmup(logger, agents, benchConfig.WarmupTime, serverURL, secretToken, apiKey); err != nil {
 			return fmt.Errorf("warm-up failed with %d agents: %v", agents, err)
 		}
 	}
@@ -290,7 +295,9 @@ func Run(allBenchmarks ...BenchmarkFunc) error {
 func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token, apiKey string) error {
 	rl := loadgen.GetNewLimiter(loadgencfg.Config.EventRate.Burst, loadgencfg.Config.EventRate.Interval)
 	h, err := loadgen.NewEventHandler(loadgen.EventHandlerParams{
-		Logger:   logger,
+		// The event handler logs each batch at debug level, and each failed
+		// request at error level with the full response body.
+		Logger:   zap.NewNop(),
 		Protocol: "apm/http",
 		Path:     `apm-*.ndjson`,
 		URL:      url,
