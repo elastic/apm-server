@@ -120,11 +120,7 @@ func Test_warmup(t *testing.T) {
 			}))
 
 			t.Cleanup(srv.Close)
-<<<<<<< HEAD
-			err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), c.agents, c.duration, srv.URL, "")
-=======
-			err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), testWarmupEvents, c.agents, c.duration, srv.URL, "", "")
->>>>>>> dae2afc (bench: use small event files in Test_warmup (#22816))
+			err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), testWarmupEvents, c.agents, c.duration, srv.URL, "")
 			assert.NoError(t, err)
 			assert.Greater(t, received.Load(), uint64(c.agents))
 		})
@@ -139,13 +135,8 @@ func Test_warmup(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-<<<<<<< HEAD
-		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), 2, 4*time.Second, srv.URL, "")
-		assert.Error(t, err)
-=======
-		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), testWarmupEvents, 2, 4*time.Second, srv.URL, "", "")
+		err := warmup(zaptest.NewLogger(t, zaptest.Level(zap.InfoLevel)), testWarmupEvents, 2, 4*time.Second, srv.URL, "")
 		assert.ErrorContains(t, err, "unexpected server error: 500")
->>>>>>> dae2afc (bench: use small event files in Test_warmup (#22816))
 	})
 }
 
