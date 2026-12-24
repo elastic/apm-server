@@ -46,6 +46,9 @@ import (
 
 const waitInactiveTimeout = time.Minute
 
+// warmupEvents is the glob of loadgen event files replayed during warm-up.
+const warmupEvents = `apm-*.ndjson`
+
 // BenchmarkFunc is the benchmark function type accepted by Run.
 type BenchmarkFunc func(*testing.B, *rate.Limiter)
 
@@ -237,7 +240,12 @@ func Run(allBenchmarks ...BenchmarkFunc) error {
 		agents := agentsList[0]
 		serverURL := loadgencfg.Config.ServerURL.String()
 		secretToken := loadgencfg.Config.SecretToken
+<<<<<<< HEAD
 		if err := warmup(zap.NewNop(), agents, benchConfig.WarmupTime, serverURL, secretToken); err != nil {
+=======
+		apiKey := loadgencfg.Config.APIKey
+		if err := warmup(zap.NewNop(), warmupEvents, agents, benchConfig.WarmupTime, serverURL, secretToken, apiKey); err != nil {
+>>>>>>> dae2afc (bench: use small event files in Test_warmup (#22816))
 			return fmt.Errorf("warm-up failed with %d agents: %v", agents, err)
 		}
 	}
@@ -271,14 +279,20 @@ func Run(allBenchmarks ...BenchmarkFunc) error {
 	return nil
 }
 
+<<<<<<< HEAD
 // warmup sends events to the remote APM Server using the specified number of
 // agents for the specified duration.
 func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token string) error {
+=======
+// warmup sends the events matching the eventsGlob to the remote APM Server
+// using the specified number of agents for the specified duration.
+func warmup(logger *zap.Logger, eventsGlob string, agents int, duration time.Duration, url, token, apiKey string) error {
+>>>>>>> dae2afc (bench: use small event files in Test_warmup (#22816))
 	rl := loadgen.GetNewLimiter(loadgencfg.Config.EventRate.Burst, loadgencfg.Config.EventRate.Interval)
 	h, err := loadgen.NewEventHandler(loadgen.EventHandlerParams{
 		Logger:   logger,
 		Protocol: "apm/http",
-		Path:     `apm-*.ndjson`,
+		Path:     eventsGlob,
 		URL:      url,
 		Token:    token,
 		Limiter:  rl,
