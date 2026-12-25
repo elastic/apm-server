@@ -4,7 +4,7 @@ metadata:
   name: elasticsearch
 spec:
   # TODO: replace with a pinned version such as 9.0.0-aaaaaaaa-SNAPSHOT
-  version: 9.7.0-4b136270-SNAPSHOT
+  version: 9.7.0-24b16c19-SNAPSHOT
   auth:
     fileRealm:
       - secretName: elasticsearch-admin
