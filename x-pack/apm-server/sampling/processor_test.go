@@ -343,11 +343,11 @@ func TestProcessLocalTailSamplingUnsampled(t *testing.T) {
 func TestProcessLocalTailSamplingPolicyOrder(t *testing.T) {
 	config, _ := newTempdirConfig(t)
 	config.Policies = []sampling.Policy{{
-		PolicyCriteria: sampling.PolicyCriteria{TraceName: "trace_name"},
-		SampleRate:     0.5,
+		TraceName:  "trace_name",
+		SampleRate: 0.5,
 	}, {
-		PolicyCriteria: sampling.PolicyCriteria{ServiceName: "service_name"},
-		SampleRate:     0.1,
+		ServiceName: "service_name",
+		SampleRate:  0.1,
 	}, {
 		PolicyCriteria: sampling.PolicyCriteria{},
 		SampleRate:     0,
@@ -1021,25 +1021,21 @@ func newTempdirConfig(tb testing.TB) (sampling.Config, sdkmetric.Reader) {
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
 	return sampling.Config{
-		BatchProcessor: modelpb.ProcessBatchFunc(func(context.Context, *modelpb.Batch) error { return nil }),
-		MeterProvider:  mp,
-		LocalSamplingConfig: sampling.LocalSamplingConfig{
-			FlushInterval:         time.Second,
-			MaxDynamicServices:    1000,
-			IngestRateDecayFactor: 0.9,
-			Policies: []sampling.Policy{
-				{SampleRate: 0.1},
-			},
+		BatchProcessor:        modelpb.ProcessBatchFunc(func(context.Context, *modelpb.Batch) error { return nil }),
+		MeterProvider:         mp,
+		FlushInterval:         time.Second,
+		MaxDynamicServices:    1000,
+		IngestRateDecayFactor: 0.9,
+		Policies: []sampling.Policy{
+			{SampleRate: 0.1},
 		},
-		RemoteSamplingConfig: sampling.RemoteSamplingConfig{
-			Elasticsearch: pubsubtest.Client(nil, nil),
-			SampledTracesDataStream: sampling.DataStreamConfig{
-				Type:      "traces",
-				Dataset:   "sampled",
-				Namespace: "testing",
-			},
-			UUID: "local-apm-server",
+		Elasticsearch: pubsubtest.Client(nil, nil),
+		SampledTracesDataStream: sampling.DataStreamConfig{
+			Type:      "traces",
+			Dataset:   "sampled",
+			Namespace: "testing",
 		},
+		UUID: "local-apm-server",
 		StorageConfig: sampling.StorageConfig{
 			DB:                badgerDB,
 			Storage:           storage,
