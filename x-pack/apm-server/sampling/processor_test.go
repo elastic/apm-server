@@ -1020,25 +1020,7 @@ func newTempdirConfig(tb testing.TB) (sampling.Config, sdkmetric.Reader) {
 	))
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-<<<<<<< HEAD
 	return sampling.Config{
-		BatchProcessor: modelpb.ProcessBatchFunc(func(context.Context, *modelpb.Batch) error { return nil }),
-		MeterProvider:  mp,
-		LocalSamplingConfig: sampling.LocalSamplingConfig{
-			FlushInterval:         time.Second,
-			MaxDynamicServices:    1000,
-			IngestRateDecayFactor: 0.9,
-			Policies: []sampling.Policy{
-				{SampleRate: 0.1},
-			},
-=======
-	db, err := eventstorage.NewStorageManager(tempdir, logger, eventstorage.WithMeterProvider(mp))
-	require.NoError(tb, err)
-	tb.Cleanup(func() { db.Close() })
-
-	return testConfig{
-		tempDir:               tempdir,
-		metricReader:          reader,
 		BatchProcessor:        modelpb.ProcessBatchFunc(func(context.Context, *modelpb.Batch) error { return nil }),
 		MeterProvider:         mp,
 		FlushInterval:         time.Second,
@@ -1054,22 +1036,6 @@ func newTempdirConfig(tb testing.TB) (sampling.Config, sdkmetric.Reader) {
 			Namespace: "testing",
 		},
 		UUID: "local-apm-server",
-		StorageConfig: sampling.StorageConfig{
-			DB:                   db,
-			Storage:              newUnlimitedReadWriter(db),
-			TTL:                  30 * time.Minute,
-			ReadBatchMemoryLimit: 10 << 20, // 10MB
->>>>>>> 406d910 (feat: bump go to 1.27 (#21721))
-		},
-		RemoteSamplingConfig: sampling.RemoteSamplingConfig{
-			Elasticsearch: pubsubtest.Client(nil, nil),
-			SampledTracesDataStream: sampling.DataStreamConfig{
-				Type:      "traces",
-				Dataset:   "sampled",
-				Namespace: "testing",
-			},
-			UUID: "local-apm-server",
-		},
 		StorageConfig: sampling.StorageConfig{
 			DB:                badgerDB,
 			Storage:           storage,

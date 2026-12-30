@@ -7,11 +7,11 @@ terraform {
     }
     aws = {
       source  = "hashicorp/aws"
-      version = "~>6"
+      version = "6.75.0"
     }
     time = {
       source  = "hashicorp/time"
-      version = ">=0.9.1"
+      version = "0.14.2"
     }
   }
 }

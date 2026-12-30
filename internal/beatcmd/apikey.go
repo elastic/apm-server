@@ -351,10 +351,8 @@ func getAPIKey(client *es.Client, id, name *string, validOnly, asJSON bool) erro
 		id = nil
 	}
 	request := es.GetAPIKeyRequest{
-		APIKeyQuery: es.APIKeyQuery{
-			ID:   id,
-			Name: name,
-		},
+		ID:   id,
+		Name: name,
 	}
 
 	apikeys, err := es.GetAPIKeys(context.Background(), client, request)

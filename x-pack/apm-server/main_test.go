@@ -157,25 +157,21 @@ func newTempdirConfig(tb testing.TB) (sampling.Config, sdkmetric.Reader) {
 	storage := badgerDB.NewReadWriter()
 
 	return sampling.Config{
-		BatchProcessor: modelpb.ProcessBatchFunc(func(context.Context, *modelpb.Batch) error { return nil }),
-		MeterProvider:  mp,
-		LocalSamplingConfig: sampling.LocalSamplingConfig{
-			FlushInterval:         time.Second,
-			MaxDynamicServices:    1000,
-			IngestRateDecayFactor: 0.9,
-			Policies: []sampling.Policy{
-				{SampleRate: 0.1},
-			},
+		BatchProcessor:        modelpb.ProcessBatchFunc(func(context.Context, *modelpb.Batch) error { return nil }),
+		MeterProvider:         mp,
+		FlushInterval:         time.Second,
+		MaxDynamicServices:    1000,
+		IngestRateDecayFactor: 0.9,
+		Policies: []sampling.Policy{
+			{SampleRate: 0.1},
 		},
-		RemoteSamplingConfig: sampling.RemoteSamplingConfig{
-			Elasticsearch: pubsubtest.Client(nil, nil),
-			SampledTracesDataStream: sampling.DataStreamConfig{
-				Type:      "traces",
-				Dataset:   "sampled",
-				Namespace: "testing",
-			},
-			UUID: "local-apm-server",
+		Elasticsearch: pubsubtest.Client(nil, nil),
+		SampledTracesDataStream: sampling.DataStreamConfig{
+			Type:      "traces",
+			Dataset:   "sampled",
+			Namespace: "testing",
 		},
+		UUID: "local-apm-server",
 		StorageConfig: sampling.StorageConfig{
 			DB:                badgerDB,
 			Storage:           storage,

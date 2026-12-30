@@ -46,6 +46,9 @@ import (
 
 const waitInactiveTimeout = time.Minute
 
+// warmupEvents is the glob of loadgen event files replayed during warm-up.
+const warmupEvents = `apm-*.ndjson`
+
 // BenchmarkFunc is the benchmark function type accepted by Run.
 type BenchmarkFunc func(*testing.B, *rate.Limiter)
 
@@ -237,7 +240,7 @@ func Run(allBenchmarks ...BenchmarkFunc) error {
 		agents := agentsList[0]
 		serverURL := loadgencfg.Config.ServerURL.String()
 		secretToken := loadgencfg.Config.SecretToken
-		if err := warmup(zap.NewNop(), agents, benchConfig.WarmupTime, serverURL, secretToken); err != nil {
+		if err := warmup(zap.NewNop(), warmupEvents, agents, benchConfig.WarmupTime, serverURL, secretToken); err != nil {
 			return fmt.Errorf("warm-up failed with %d agents: %v", agents, err)
 		}
 	}
@@ -271,14 +274,14 @@ func Run(allBenchmarks ...BenchmarkFunc) error {
 	return nil
 }
 
-// warmup sends events to the remote APM Server using the specified number of
-// agents for the specified duration.
-func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token string) error {
+// warmup sends the events matching the eventsGlob to the remote APM Server
+// using the specified number of agents for the specified duration.
+func warmup(logger *zap.Logger, eventsGlob string, agents int, duration time.Duration, url, token string) error {
 	rl := loadgen.GetNewLimiter(loadgencfg.Config.EventRate.Burst, loadgencfg.Config.EventRate.Interval)
 	h, err := loadgen.NewEventHandler(loadgen.EventHandlerParams{
 		Logger:   logger,
 		Protocol: "apm/http",
-		Path:     `apm-*.ndjson`,
+		Path:     eventsGlob,
 		URL:      url,
 		Token:    token,
 		Limiter:  rl,
@@ -294,12 +297,24 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token s
 
 	for i := 0; i < agents; i++ {
 		g.Go(func() error {
-			if sendErr := h.SendBatchesInLoop(ctx); sendErr != nil {
+			for {
+				sendErr := h.SendBatchesInLoop(ctx)
+				if sendErr == nil {
+					return nil
+				}
+				// Warmup is over (deadline reached or another agent failed).
+				if ctx.Err() != nil {
+					return nil
+				}
 				if !ignoreWarmupErrors(sendErr) {
 					return fmt.Errorf("error sending batches: %w", sendErr)
 				}
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-time.After(100 * time.Millisecond):
+				}
 			}
-			return nil
 		})
 	}
 
@@ -318,9 +333,11 @@ func warmup(logger *zap.Logger, agents int, duration time.Duration, url, token s
 }
 
 func ignoreWarmupErrors(err error) bool {
-	// Gateway timeout.
-	if strings.Contains(err.Error(), "unexpected server error: 504") {
-		return true
+	// Bad gateway, service unavailable (e.g. APM Server ReadTimeout / queue full) and gateway timeout.
+	for _, code := range []string{"502", "503", "504"} {
+		if strings.Contains(err.Error(), "unexpected server error: "+code) {
+			return true
+		}
 	}
 	// General go context errors.
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)

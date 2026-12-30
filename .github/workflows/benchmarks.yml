@@ -161,8 +161,23 @@ jobs:
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
-          terraform_version: ~1.10.0
+          terraform_version: 1.10.2
           terraform_wrapper: false
+
+      # Hash pinned to terraform 1.10.2 linux_amd64, captured independently from
+      # HashiCorp's SHA256SUMS on 2026-12-11 for the HCSEC-2026-64 response.
+      # Update by hand (fresh independent capture) whenever terraform_version changes.
+      - name: Verify terraform binary checksum
+        run: |
+          EXPECTED_SHA256="a3f39507416f48c46b20cf09caeaa50b0f20f74af2b82d1337ca1cd83fc8404a"
+          TERRAFORM_BIN="$(command -v terraform)"
+          [ -x "$TERRAFORM_BIN" ] || { echo "::error::terraform binary not found"; exit 1; }
+          ACTUAL_SHA256="$(sha256sum "$TERRAFORM_BIN" | awk '{print $1}')"
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::terraform binary checksum mismatch: expected $EXPECTED_SHA256, got $ACTUAL_SHA256 (binary: $TERRAFORM_BIN)"
+            exit 1
+          fi
+          echo "terraform binary checksum verified: $ACTUAL_SHA256"
 
       - name: Init terraform module
         id: init
@@ -230,14 +245,12 @@ jobs:
           fi
 
       - name: Upload PNG to AWS S3
-        id: s3-upload-png
         working-directory: "${{ github.workspace }}"
         env:
           AWS_DEFAULT_REGION: us-east-1
         run: |
           DEST_NAME="github-run-id-${{ github.run_id }}.png"
           aws s3 --debug cp ${{ env.PNG_REPORT_FILE }} s3://elastic-apm-server-benchmark-reports/${DEST_NAME}
-          echo "png_report_url=https://elastic-apm-server-benchmark-reports.s3.amazonaws.com/${DEST_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload benchmark result
         uses: actions/upload-artifact@v7
@@ -278,7 +291,7 @@ jobs:
           github-token: ${{ steps.get_token.outputs.token }}
 
       - name: Import GPG key
-        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd  # v7.0.0
+        uses: crazy-max/ghaction-import-gpg@a5df6135843fedd691afbe38f541d68ee155b7fb  # v7.1.0
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
@@ -317,62 +330,22 @@ jobs:
           channel-id: "#apm-server"
           message: Nightly APM Server benchmarks failed! SDH Duty assignee, please have a look and follow this <https://github.com/elastic/observability-dev/blob/main/docs/apm/apm-server/runbooks/benchmarks.md|Runbook>!
 
-      # Notify result to Slack only on schedule (nightly run)
-      - if: github.event_name == 'schedule'
+      # Notify result to Slack only on schedule. Upload the PNG with the bot token
+      # so Slack can show it without a public S3 URL (files:write required on the app).
+      - name: Notify Slack of benchmark success
+        if: success() && github.event_name == 'schedule'
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
-          method: chat.postMessage
+          errors: true
+          method: files.uploadV2
           token: ${{ secrets.SLACK_BOT_TOKEN }}
           payload: |
-            {
-                "channel":  "#apm-server",
-                "text": "${{ github.event_name == 'schedule' && 'Nightly' || '' }} APM Server benchmarks succesfully executed!",
-                "blocks": [
-                    {
-                        "type": "section",
-                        "text": {
-                            "type": "mrkdwn",
-                            "text": "${{ github.event_name == 'schedule' && 'Nightly' || '' }} APM Server benchmarks succesfully executed!"
-                        },
-                        "accessory": {
-                            "type": "button",
-                            "style": "primary",
-                            "text": {
-                                "type": "plain_text",
-                                "text": "Workflow Run #${{ github.run_id }}",
-                                "emoji": true
-                            },
-                            "url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
-                            "action_id": "workflow-run-button"
-                        }
-                    },
-                    {
-                        "type": "image",
-                        "image_url": "${{ steps.s3-upload-png.outputs.png_report_url }}",
-                        "alt_text": "kibana-png-report"
-                    },
-                    {
-                        "type": "actions",
-                        "elements": [
-                            {
-                                "type": "button",
-                                "text": {
-                                    "type": "plain_text",
-                                    "text": "Benchmarks dashboard"
-                                },
-                                "url": "${{ secrets.KIBANA_BENCH_DASHBOARD }}",
-                                "action_id": "kibana-dashboard-button"
-                            },
-                            {
-                                "type": "button",
-                                "text": {
-                                    "type": "plain_text",
-                                    "text": "Elastic Cloud deployment"
-                                },
-                                "url": "${{ steps.deploy.outputs.admin_console_url }}",
-                                "action_id": "admin-console-button"
-                            }
-                        ]
-                    }
-                ]
-            }
+            channel_id: C95SB62AG
+            initial_comment: >-
+              Nightly APM Server benchmarks successfully executed!
+              <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Workflow Run #${{ github.run_id }}>
+              · <${{ secrets.KIBANA_BENCH_DASHBOARD }}|Benchmarks dashboard>
+              · <${{ steps.deploy.outputs.admin_console_url }}|Elastic Cloud deployment>
+            file: ${{ github.workspace }}/${{ env.PNG_REPORT_FILE }}
+            filename: github-run-id-${{ github.run_id }}.png
+            title: kibana-png-report

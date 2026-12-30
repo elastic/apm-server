@@ -133,33 +133,27 @@ func newTailSamplingProcessor(args beater.ServerParams) (*sampling.Processor, er
 	}
 
 	return sampling.NewProcessor(sampling.Config{
-		BatchProcessor: args.BatchProcessor,
-		MeterProvider:  args.MeterProvider,
-		LocalSamplingConfig: sampling.LocalSamplingConfig{
-			FlushInterval:         tailSamplingConfig.Interval,
-			MaxDynamicServices:    1000,
-			Policies:              policies,
-			IngestRateDecayFactor: tailSamplingConfig.IngestRateDecayFactor,
+		BatchProcessor:        args.BatchProcessor,
+		MeterProvider:         args.MeterProvider,
+		FlushInterval:         tailSamplingConfig.Interval,
+		MaxDynamicServices:    1000,
+		Policies:              policies,
+		IngestRateDecayFactor: tailSamplingConfig.IngestRateDecayFactor,
+		CompressionLevel:      tailSamplingConfig.ESConfig.CompressionLevel,
+		Elasticsearch:         es,
+		SampledTracesDataStream: sampling.DataStreamConfig{
+			Type:      "traces",
+			Dataset:   "apm.sampled",
+			Namespace: args.Namespace,
 		},
-		RemoteSamplingConfig: sampling.RemoteSamplingConfig{
-			CompressionLevel: tailSamplingConfig.ESConfig.CompressionLevel,
-			Elasticsearch:    es,
-			SampledTracesDataStream: sampling.DataStreamConfig{
-				Type:      "traces",
-				Dataset:   "apm.sampled",
-				Namespace: args.Namespace,
-			},
-			UUID: samplerUUID.String(),
-		},
-		StorageConfig: sampling.StorageConfig{
-			DB:                    badgerDB,
-			Storage:               readWriter,
-			StorageDir:            storageDir,
-			StorageGCInterval:     tailSamplingConfig.StorageGCInterval,
-			StorageLimit:          tailSamplingConfig.StorageLimitParsed,
-			TTL:                   tailSamplingConfig.TTL,
-			DiscardOnWriteFailure: tailSamplingConfig.DiscardOnWriteFailure,
-		},
+		UUID:                  samplerUUID.String(),
+		DB:                    badgerDB,
+		Storage:               readWriter,
+		StorageDir:            storageDir,
+		StorageGCInterval:     tailSamplingConfig.StorageGCInterval,
+		StorageLimit:          tailSamplingConfig.StorageLimitParsed,
+		TTL:                   tailSamplingConfig.TTL,
+		DiscardOnWriteFailure: tailSamplingConfig.DiscardOnWriteFailure,
 	}, args.Logger)
 }
 
