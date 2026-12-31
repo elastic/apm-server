@@ -111,10 +111,8 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			r.indexBuilder.WriteByte('-')
 			r.indexBuilder.WriteString(event.DataStream.Namespace)
 			if err := w.Add(ctx, r.indexBuilder.String(), r); err != nil {
-				// The writer may still hold r, so it must not be returned to
-				// the pool here. Readers of events that are not written, in
-				// this case or when the appender drops them, are left to the
-				// garbage collector.
+				// r was not added, so the writer does not reference it.
+				r.reset()
 				return err
 			}
 		}

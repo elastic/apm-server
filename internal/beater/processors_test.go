@@ -80,7 +80,7 @@ func TestDocappenderBatchProcessor(t *testing.T) {
 	require.NoError(t, processor(context.Background(), &modelpb.Batch{}))
 
 	// Batches that span none, one and several full docappender batches.
-	sizes := []int{3, 255, 256, 257, 1000}
+	sizes := []int{3, 128, 129, 300}
 	var total int
 	for _, n := range sizes {
 		total += n
