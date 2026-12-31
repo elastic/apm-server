@@ -19,6 +19,7 @@ package beater
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -112,12 +113,6 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			return err
 		}
 		for _, event := range *b {
-			if batch.Len() == batch.Cap() {
-				if err := a.EnqueueBatch(ctx, batch); err != nil {
-					return fail(err)
-				}
-				batch = a.NewBatch()
-			}
 			r := pool.Get().(*pooledReader)
 			if err := modeljson.MarshalAPMEvent(event, &r.jsonw); err != nil {
 				r.reset()
@@ -135,10 +130,21 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			r.indexBuilder.WriteString(event.DataStream.Dataset)
 			r.indexBuilder.WriteByte('-')
 			r.indexBuilder.WriteString(event.DataStream.Namespace)
-			if err := batch.Append(docappender.BulkIndexerItem{
+			item := docappender.BulkIndexerItem{
 				Index: r.indexBuilder.String(),
 				Body:  r,
-			}); err != nil {
+			}
+			err := batch.Append(item)
+			if errors.Is(err, docappender.ErrBatchFull) {
+				// Enqueue the full batch, and start a new one with the item.
+				if err = a.EnqueueBatch(ctx, batch); err != nil {
+					r.reset()
+					return fail(err)
+				}
+				batch = a.NewBatch()
+				err = batch.Append(item)
+			}
+			if err != nil {
 				r.reset()
 				return fail(err)
 			}

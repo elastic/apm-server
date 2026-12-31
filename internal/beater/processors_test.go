@@ -79,10 +79,8 @@ func TestDocappenderBatchProcessor(t *testing.T) {
 	// An empty batch is a no-op.
 	require.NoError(t, processor(context.Background(), &modelpb.Batch{}))
 
-	// Batches below, at, and above the capacity of a docappender.Batch, so
-	// that large batches are enqueued in several full batches and a rest.
-	batchCap := docappender.MaxBatchSize
-	sizes := []int{3, batchCap, batchCap + 1, 3*batchCap + 5}
+	// Batches that span none, one and several full docappender batches.
+	sizes := []int{3, 255, 256, 257, 1000}
 	var total int
 	for _, n := range sizes {
 		total += n
