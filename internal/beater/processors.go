@@ -23,7 +23,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"go.elastic.co/fastjson"
@@ -91,19 +90,13 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 	pool.New = func() any {
 		return &pooledReader{pool: &pool}
 	}
-	acquireReader := func() *pooledReader {
-		r := pool.Get().(*pooledReader)
-		r.released.Store(false)
-		return r
-	}
 	return func(ctx context.Context, b *modelpb.Batch) error {
 		// Adding through a BatchWriter enqueues events in batches, instead of
 		// contending on the appender's shared queue once per event.
 		w := a.NewBatchWriter()
-		// Close releases the readers of events that were not enqueued.
 		defer w.Close()
 		for _, event := range *b {
-			r := acquireReader()
+			r := pool.Get().(*pooledReader)
 			if err := modeljson.MarshalAPMEvent(event, &r.jsonw); err != nil {
 				r.reset()
 				// Keep the events before the invalid one.
@@ -118,6 +111,10 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			r.indexBuilder.WriteByte('-')
 			r.indexBuilder.WriteString(event.DataStream.Namespace)
 			if err := w.Add(ctx, r.indexBuilder.String(), r); err != nil {
+				// The writer may still hold r, so it must not be returned to
+				// the pool here. Readers of events that are not written, in
+				// this case or when the appender drops them, are left to the
+				// garbage collector.
 				return err
 			}
 		}
@@ -129,16 +126,6 @@ type pooledReader struct {
 	pool         *sync.Pool
 	jsonw        fastjson.Writer
 	indexBuilder strings.Builder
-
-	// released is set while the reader is in the pool, making a second
-	// release a no-op. It cannot catch a release after the reader was
-	// acquired again, so each reader must be released exactly once.
-	released atomic.Bool
-}
-
-// Release is called by the appender for a document that will not be written.
-func (r *pooledReader) Release() {
-	r.reset()
 }
 
 func (r *pooledReader) Read(p []byte) (int, error) {
@@ -152,9 +139,6 @@ func (r *pooledReader) WriteTo(w io.Writer) (int64, error) {
 }
 
 func (r *pooledReader) reset() {
-	if !r.released.CompareAndSwap(false, true) {
-		return
-	}
 	r.jsonw.Reset()
 	r.indexBuilder.Reset()
 	r.pool.Put(r)

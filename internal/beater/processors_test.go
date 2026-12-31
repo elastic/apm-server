@@ -20,7 +20,6 @@ package beater
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"sync"
 	"testing"
@@ -113,36 +112,4 @@ func TestDocappenderBatchProcessor(t *testing.T) {
 		DataStream: &modelpb.DataStream{Type: "logs", Dataset: "foo", Namespace: "bar"},
 	}}
 	assert.ErrorIs(t, processor(context.Background(), &batch), docappender.ErrClosed)
-}
-
-func TestPooledReaderReleaseIsIdempotent(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		release func(r *pooledReader)
-	}{
-		{name: "Release twice", release: func(r *pooledReader) { r.Release(); r.Release() }},
-		{name: "WriteTo then Release", release: func(r *pooledReader) {
-			_, err := r.WriteTo(io.Discard)
-			require.NoError(t, err)
-			r.Release()
-		}},
-		{name: "Release then WriteTo", release: func(r *pooledReader) {
-			r.Release()
-			_, err := r.WriteTo(io.Discard)
-			require.NoError(t, err)
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var pool sync.Pool
-			pool.New = func() any { return &pooledReader{pool: &pool} }
-			r := pool.Get().(*pooledReader)
-			tc.release(r)
-
-			// The reader was returned to the pool once, so it can not be
-			// handed to two users at the same time.
-			first := pool.Get().(*pooledReader)
-			second := pool.Get().(*pooledReader)
-			assert.NotSame(t, first, second)
-		})
-	}
 }
