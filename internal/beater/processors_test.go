@@ -79,9 +79,13 @@ func TestDocappenderBatchProcessor(t *testing.T) {
 	// An empty batch is a no-op.
 	require.NoError(t, processor(context.Background(), &modelpb.Batch{}))
 
-	// More events than the processor's stack-allocated items array holds,
-	// to also exercise the heap-allocated path.
-	for _, n := range []int{3, 100} {
+	// Batches below, at, and above the capacity of a docappender.Batch, so
+	// that large batches are enqueued in several full batches and a rest.
+	batchCap := docappender.MaxBatchSize
+	sizes := []int{3, batchCap, batchCap + 1, 3*batchCap + 5}
+	var total int
+	for _, n := range sizes {
+		total += n
 		batch := make(modelpb.Batch, n)
 		for i := range batch {
 			batch[i] = &modelpb.APMEvent{
@@ -98,7 +102,7 @@ func TestDocappenderBatchProcessor(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, docs, 103)
+	require.Len(t, docs, total)
 	for i := range docs {
 		assert.Equal(t, "logs-foo-bar", indices[i])
 		assert.Contains(t, string(docs[i]), `"message":"hello"`)

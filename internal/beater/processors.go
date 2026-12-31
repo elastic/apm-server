@@ -90,33 +90,38 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 	pool.New = func() any {
 		return &pooledReader{pool: &pool}
 	}
+	// releaseReaders returns the readers of documents that were not enqueued
+	// to the pool. Enqueued documents are reset by the Appender, when it has
+	// written them.
+	releaseReaders := func(items []docappender.BulkIndexerItem) {
+		for _, item := range items {
+			item.Body.(*pooledReader).reset()
+		}
+	}
 	return func(ctx context.Context, b *modelpb.Batch) error {
-		if len(*b) == 0 {
-			return nil
-		}
-		// Enqueue all events of the batch with a single AddBatch call, which
-		// copies the items, rather than one call per event: this avoids
-		// contention on the Appender's internal queue when many requests are
-		// processed concurrently.
-		var stackItems [32]docappender.BulkIndexerItem
-		items := stackItems[:0]
-		if len(*b) > len(stackItems) {
-			items = make([]docappender.BulkIndexerItem, 0, len(*b))
-		}
-		// resetItems returns the readers of items that were not enqueued to
-		// the pool. Enqueued items are reset by the Appender, when it has
-		// written them.
-		resetItems := func(items []docappender.BulkIndexerItem) {
-			for _, item := range items {
-				item.Body.(*pooledReader).reset()
-			}
+		// Documents are appended straight into batches owned by the Appender,
+		// and each full batch is enqueued with a single call, rather than one
+		// call per event: this avoids contention on the Appender's internal
+		// queue when many requests are processed concurrently. At most
+		// batch.Cap() readers are held by this call and not yet enqueued.
+		batch := a.NewBatch()
+		// fail releases the unenqueued batch and its readers.
+		fail := func(err error) error {
+			releaseReaders(batch.Items())
+			batch.Discard()
+			return err
 		}
 		for _, event := range *b {
+			if batch.Len() == batch.Cap() {
+				if err := a.EnqueueBatch(ctx, batch); err != nil {
+					return fail(err)
+				}
+				batch = a.NewBatch()
+			}
 			r := pool.Get().(*pooledReader)
 			if err := modeljson.MarshalAPMEvent(event, &r.jsonw); err != nil {
 				r.reset()
-				resetItems(items)
-				return err
+				return fail(err)
 			}
 			r.indexBuilder.Grow(len(event.DataStream.Type) + 1 +
 				len(event.DataStream.Dataset) + 1 + len(event.DataStream.Namespace))
@@ -125,15 +130,16 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			r.indexBuilder.WriteString(event.DataStream.Dataset)
 			r.indexBuilder.WriteByte('-')
 			r.indexBuilder.WriteString(event.DataStream.Namespace)
-			items = append(items, docappender.BulkIndexerItem{
+			if err := batch.Append(docappender.BulkIndexerItem{
 				Index: r.indexBuilder.String(),
 				Body:  r,
-			})
+			}); err != nil {
+				r.reset()
+				return fail(err)
+			}
 		}
-		added, err := a.AddBatch(ctx, items)
-		if err != nil {
-			resetItems(items[added:])
-			return err
+		if err := a.EnqueueBatch(ctx, batch); err != nil {
+			return fail(err)
 		}
 		return nil
 	}
