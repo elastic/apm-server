@@ -97,20 +97,16 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 		return r
 	}
 	return func(ctx context.Context, b *modelpb.Batch) error {
-		// Documents are appended straight into batches owned by the Appender,
-		// which enqueues each batch as soon as it is full, rather than one
-		// call per event: this avoids contention on the Appender's internal
-		// queue when many requests are processed concurrently, and bounds the
-		// readers held by this call and not yet enqueued to one batch.
+		// Adding through a BatchWriter enqueues events in batches, instead of
+		// contending on the appender's shared queue once per event.
 		w := a.NewBatchWriter()
-		// Close releases the readers of the documents that were not enqueued.
+		// Close releases the readers of events that were not enqueued.
 		defer w.Close()
 		for _, event := range *b {
 			r := acquireReader()
 			if err := modeljson.MarshalAPMEvent(event, &r.jsonw); err != nil {
 				r.reset()
-				// Keep the events before the invalid one, like events that
-				// were enqueued one at a time.
+				// Keep the events before the invalid one.
 				_ = w.Flush(ctx)
 				return err
 			}
@@ -134,17 +130,13 @@ type pooledReader struct {
 	jsonw        fastjson.Writer
 	indexBuilder strings.Builder
 
-	// released is set while the reader is in the pool, so that releasing it
-	// again before it is acquired is a no-op instead of putting it into the
-	// pool twice, which would hand it to two users at once. It cannot protect
-	// against a stale release after another user acquired the reader, so
-	// the owner must release it exactly once: the appender does after Add.
+	// released is set while the reader is in the pool, making a second
+	// release a no-op. It cannot catch a release after the reader was
+	// acquired again, so each reader must be released exactly once.
 	released atomic.Bool
 }
 
-// Release is called by the appender for a document that will not be written,
-// either because it could not be enqueued or because it was dropped while
-// the appender was closing.
+// Release is called by the appender for a document that will not be written.
 func (r *pooledReader) Release() {
 	r.reset()
 }
