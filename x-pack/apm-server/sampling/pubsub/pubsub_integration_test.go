@@ -16,8 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
@@ -61,7 +61,7 @@ func TestElasticsearchIntegration_PublishSampledTraceIDs(t *testing.T) {
 
 	var input []string
 	for range 50 {
-		input = append(input, uuid.Must(uuid.NewV4()).String())
+		input = append(input, uuid.NewV4().String())
 	}
 	ids := make(chan string, len(input))
 	for _, id := range input {
@@ -197,7 +197,7 @@ func TestElasticsearchIntegration_SubscribeSampledTraceIDs(t *testing.T) {
 	// by the local subscriber.
 	var input []string
 	for range 500 {
-		input = append(input, uuid.Must(uuid.NewV4()).String())
+		input = append(input, uuid.NewV4().String())
 	}
 	indexTraceID(localServerID, input...)
 	expectNone(t, out)
@@ -207,7 +207,7 @@ func TestElasticsearchIntegration_SubscribeSampledTraceIDs(t *testing.T) {
 	for range 2 {
 		var input []string
 		for range 500 {
-			input = append(input, uuid.Must(uuid.NewV4()).String())
+			input = append(input, uuid.NewV4().String())
 		}
 		indexTraceID(remoteServerID, input...)
 

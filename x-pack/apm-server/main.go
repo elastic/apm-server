@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"uuid"
 
-	"github.com/gofrs/uuid/v5"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace/noop"
 	"golang.org/x/sync/errgroup"
@@ -44,7 +44,7 @@ var (
 
 	// samplerUUID is a UUID used to identify sampled trace ID documents
 	// published by this process.
-	samplerUUID = uuid.Must(uuid.NewV4())
+	samplerUUID = uuid.NewV4()
 )
 
 func init() {

@@ -8,8 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"testing"
-
-	"github.com/gofrs/uuid/v5"
+	"uuid"
 
 	"github.com/elastic/apm-data/model/modelpb"
 	"github.com/elastic/apm-server/x-pack/apm-server/sampling/eventstorage"
@@ -72,7 +71,7 @@ func BenchmarkWriteTransaction(b *testing.B) {
 }
 
 func BenchmarkReadEvents(b *testing.B) {
-	traceID := uuid.Must(uuid.NewV4()).String()
+	traceID := uuid.NewV4().String()
 
 	test := func(b *testing.B, codec eventstorage.Codec, bigTX bool) {
 		// Test with varying numbers of events in the trace.
@@ -83,7 +82,7 @@ func BenchmarkReadEvents(b *testing.B) {
 				readWriter := newUnlimitedReadWriter(sm)
 
 				for range count {
-					transactionID := uuid.Must(uuid.NewV4()).String()
+					transactionID := uuid.NewV4().String()
 					var transaction *modelpb.APMEvent
 					if bigTX {
 						transaction = makeTransaction(transactionID, traceID)
@@ -149,7 +148,7 @@ func BenchmarkReadEvents(b *testing.B) {
 }
 
 func BenchmarkReadEventsCallback(b *testing.B) {
-	traceID := uuid.Must(uuid.NewV4()).String()
+	traceID := uuid.NewV4().String()
 
 	test := func(b *testing.B, softMemoryLimit int) {
 		counts := []int{0, 1, 10, 100, 199, 399, 1000}
@@ -159,7 +158,7 @@ func BenchmarkReadEventsCallback(b *testing.B) {
 				readWriter := newUnlimitedReadWriter(sm)
 
 				for range count {
-					transactionID := uuid.Must(uuid.NewV4()).String()
+					transactionID := uuid.NewV4().String()
 					transaction := makeTransaction(transactionID, traceID)
 					if err := readWriter.WriteTraceEvent(traceID, transactionID, transaction); err != nil {
 						b.Fatal(err)
@@ -206,10 +205,10 @@ func BenchmarkReadEventsHit(b *testing.B) {
 				traceIDs := make([]string, b.N)
 
 				for i := 0; i < b.N; i++ {
-					traceID := uuid.Must(uuid.NewV4()).String()
+					traceID := uuid.NewV4().String()
 					traceIDs[i] = traceID
 					for range txnCountInTrace {
-						transactionID := uuid.Must(uuid.NewV4()).String()
+						transactionID := uuid.NewV4().String()
 						var transaction *modelpb.APMEvent
 						if bigTX {
 							transaction = makeTransaction(transactionID, traceID)
@@ -268,9 +267,9 @@ func BenchmarkReadEventsHit(b *testing.B) {
 }
 
 func BenchmarkIsTraceSampled(b *testing.B) {
-	sampledTraceUUID := uuid.Must(uuid.NewV4())
-	unsampledTraceUUID := uuid.Must(uuid.NewV4())
-	unknownTraceUUID := uuid.Must(uuid.NewV4())
+	sampledTraceUUID := uuid.NewV4()
+	unsampledTraceUUID := uuid.NewV4()
+	unknownTraceUUID := uuid.NewV4()
 
 	// Test with varying numbers of events in the trace.
 	sm := newStorageManagerLogger(b, logp.NewNopLogger())
