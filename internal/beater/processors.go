@@ -90,37 +90,22 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 	pool.New = func() any {
 		return &pooledReader{pool: &pool}
 	}
-	// releaseReaders returns the readers of documents that were not enqueued
-	// to the pool. Enqueued documents are reset by the Appender, when it has
-	// written them.
-	releaseReaders := func(items []docappender.BulkIndexerItem) {
-		for _, item := range items {
-			item.Body.(*pooledReader).reset()
-		}
-	}
 	return func(ctx context.Context, b *modelpb.Batch) error {
 		// Documents are appended straight into batches owned by the Appender,
-		// and each batch is enqueued with a single call as soon as it is full,
-		// rather than one call per event: this avoids contention on the
-		// Appender's internal queue when many requests are processed
-		// concurrently, and bounds the readers held by this call and not yet
-		// enqueued to one batch.
-		batch := a.NewBatch()
-		// fail releases the unenqueued batch and its readers.
-		fail := func(err error) error {
-			releaseReaders(batch.Items())
-			batch.Discard()
-			return err
-		}
+		// which enqueues each batch as soon as it is full, rather than one
+		// call per event: this avoids contention on the Appender's internal
+		// queue when many requests are processed concurrently, and bounds the
+		// readers held by this call and not yet enqueued to one batch.
+		w := a.NewBatchWriter()
+		// Close releases the readers of the documents that were not enqueued.
+		defer w.Close()
 		for _, event := range *b {
 			r := pool.Get().(*pooledReader)
 			if err := modeljson.MarshalAPMEvent(event, &r.jsonw); err != nil {
 				r.reset()
 				// Keep the events before the invalid one, like events that
 				// were enqueued one at a time.
-				if enqueueErr := a.EnqueueBatch(ctx, batch); enqueueErr != nil {
-					fail(enqueueErr)
-				}
+				_ = w.Flush(ctx)
 				return err
 			}
 			r.indexBuilder.Grow(len(event.DataStream.Type) + 1 +
@@ -130,24 +115,14 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			r.indexBuilder.WriteString(event.DataStream.Dataset)
 			r.indexBuilder.WriteByte('-')
 			r.indexBuilder.WriteString(event.DataStream.Namespace)
-			if err := batch.Append(docappender.BulkIndexerItem{
+			if err := w.Add(ctx, docappender.BulkIndexerItem{
 				Index: r.indexBuilder.String(),
 				Body:  r,
 			}); err != nil {
-				r.reset()
-				return fail(err)
-			}
-			if batch.Full() {
-				if err := a.EnqueueBatch(ctx, batch); err != nil {
-					return fail(err)
-				}
-				batch = a.NewBatch()
+				return err
 			}
 		}
-		if err := a.EnqueueBatch(ctx, batch); err != nil {
-			return fail(err)
-		}
-		return nil
+		return w.Flush(ctx)
 	}
 }
 
@@ -155,6 +130,11 @@ type pooledReader struct {
 	pool         *sync.Pool
 	jsonw        fastjson.Writer
 	indexBuilder strings.Builder
+}
+
+// Release is called by the appender for a document that will not be written.
+func (r *pooledReader) Release() {
+	r.reset()
 }
 
 func (r *pooledReader) Read(p []byte) (int, error) {
