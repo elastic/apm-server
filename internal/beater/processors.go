@@ -91,10 +91,16 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 		return &pooledReader{pool: &pool}
 	}
 	return func(ctx context.Context, b *modelpb.Batch) error {
+		// Adding through a BatchWriter enqueues events in batches, instead of
+		// contending on the appender's shared queue once per event.
+		w := a.NewBatchWriter()
+		defer w.Close()
 		for _, event := range *b {
 			r := pool.Get().(*pooledReader)
 			if err := modeljson.MarshalAPMEvent(event, &r.jsonw); err != nil {
 				r.reset()
+				// Keep the events before the invalid one.
+				_ = w.Flush(ctx)
 				return err
 			}
 			r.indexBuilder.Grow(len(event.DataStream.Type) + 1 +
@@ -104,13 +110,13 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			r.indexBuilder.WriteString(event.DataStream.Dataset)
 			r.indexBuilder.WriteByte('-')
 			r.indexBuilder.WriteString(event.DataStream.Namespace)
-			index := r.indexBuilder.String()
-			if err := a.Add(ctx, index, r); err != nil {
+			if err := w.Add(ctx, r.indexBuilder.String(), r); err != nil {
+				// r was not added, so the writer does not reference it.
 				r.reset()
 				return err
 			}
 		}
-		return nil
+		return w.Flush(ctx)
 	}
 }
 
