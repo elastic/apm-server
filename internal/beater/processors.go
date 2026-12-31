@@ -121,10 +121,7 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			r.indexBuilder.WriteString(event.DataStream.Dataset)
 			r.indexBuilder.WriteByte('-')
 			r.indexBuilder.WriteString(event.DataStream.Namespace)
-			if err := w.Add(ctx, docappender.BulkIndexerItem{
-				Index: r.indexBuilder.String(),
-				Body:  r,
-			}); err != nil {
+			if err := w.Add(ctx, r.indexBuilder.String(), r); err != nil {
 				return err
 			}
 		}
