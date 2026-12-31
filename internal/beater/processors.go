@@ -19,7 +19,6 @@ package beater
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"strings"
@@ -101,10 +100,11 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 	}
 	return func(ctx context.Context, b *modelpb.Batch) error {
 		// Documents are appended straight into batches owned by the Appender,
-		// and each full batch is enqueued with a single call, rather than one
-		// call per event: this avoids contention on the Appender's internal
-		// queue when many requests are processed concurrently. At most
-		// batch.Cap() readers are held by this call and not yet enqueued.
+		// and each batch is enqueued with a single call as soon as it is full,
+		// rather than one call per event: this avoids contention on the
+		// Appender's internal queue when many requests are processed
+		// concurrently, and bounds the readers held by this call and not yet
+		// enqueued to one batch.
 		batch := a.NewBatch()
 		// fail releases the unenqueued batch and its readers.
 		fail := func(err error) error {
@@ -130,23 +130,18 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			r.indexBuilder.WriteString(event.DataStream.Dataset)
 			r.indexBuilder.WriteByte('-')
 			r.indexBuilder.WriteString(event.DataStream.Namespace)
-			item := docappender.BulkIndexerItem{
+			if err := batch.Append(docappender.BulkIndexerItem{
 				Index: r.indexBuilder.String(),
 				Body:  r,
+			}); err != nil {
+				r.reset()
+				return fail(err)
 			}
-			err := batch.Append(item)
-			if errors.Is(err, docappender.ErrBatchFull) {
-				// Enqueue the full batch, and start a new one with the item.
-				if err = a.EnqueueBatch(ctx, batch); err != nil {
-					r.reset()
+			if batch.Full() {
+				if err := a.EnqueueBatch(ctx, batch); err != nil {
 					return fail(err)
 				}
 				batch = a.NewBatch()
-				err = batch.Append(item)
-			}
-			if err != nil {
-				r.reset()
-				return fail(err)
 			}
 		}
 		if err := a.EnqueueBatch(ctx, batch); err != nil {
