@@ -121,7 +121,12 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 			r := pool.Get().(*pooledReader)
 			if err := modeljson.MarshalAPMEvent(event, &r.jsonw); err != nil {
 				r.reset()
-				return fail(err)
+				// Keep the events before the invalid one, like events that
+				// were enqueued one at a time.
+				if enqueueErr := a.EnqueueBatch(ctx, batch); enqueueErr != nil {
+					fail(enqueueErr)
+				}
+				return err
 			}
 			r.indexBuilder.Grow(len(event.DataStream.Type) + 1 +
 				len(event.DataStream.Dataset) + 1 + len(event.DataStream.Namespace))
