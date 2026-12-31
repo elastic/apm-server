@@ -159,7 +159,10 @@ func TestLibbeatMetrics(t *testing.T) {
 	const totalRequests = 4
 
 	for range totalRequests {
-		require.NoError(t, appender.Add(context.Background(), "index", strings.NewReader("{}")))
+		require.NoError(t, appender.Add(context.Background(), docappender.BulkIndexerItem{
+			Index: "index",
+			Body:  strings.NewReader("{}"),
+		}))
 	}
 
 	statsRegistry := beat.Monitoring.StatsRegistry()
