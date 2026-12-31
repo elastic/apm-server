@@ -28,6 +28,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -257,6 +258,101 @@ func TestContextResetContentEncoding(t *testing.T) {
 	test("deflate_sniff", "", bytes.NewReader(deflateCompressed), "contents", "deflate")
 }
 
+func TestContextResetContentEncodingErrorsAndReuse(t *testing.T) {
+	gzipCompressed := gzipCompressString("hello gzip payload")
+	deflateCompressed := zlibCompressString("hello deflate payload")
+
+	t.Run("reuse_and_error_recovery", func(t *testing.T) {
+		var c Context
+
+		// First valid request initializes the pooled readers.
+		for _, tc := range []struct {
+			encoding string
+			body     []byte
+			want     string
+		}{
+			{"gzip", gzipCompressed, "hello gzip payload"},
+			{"deflate", deflateCompressed, "hello deflate payload"},
+		} {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(tc.body))
+			r.Header.Set("Content-Encoding", tc.encoding)
+			c.Reset(w, r)
+			require.NoError(t, c.Result.Err)
+			assertReaderContents(t, tc.want, c.Request.Body)
+		}
+
+		// Invalid headers must return stdlib-compatible sentinel errors.
+		for _, tc := range []struct {
+			encoding string
+			wantErr  error
+		}{
+			{"gzip", gzip.ErrHeader},
+			{"deflate", zlib.ErrHeader},
+		} {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("not-compressed-data"))
+			r.Header.Set("Content-Encoding", tc.encoding)
+			c.Reset(w, r)
+			assert.ErrorIs(t, c.Result.Err, tc.wantErr)
+			assert.Equal(t, "data decoding error: "+tc.wantErr.Error(), c.Result.Err.Error())
+		}
+
+		// Subsequent valid requests must still succeed with the pooled readers.
+		for _, tc := range []struct {
+			encoding string
+			body     []byte
+			want     string
+		}{
+			{"gzip", gzipCompressed, "hello gzip payload"},
+			{"deflate", deflateCompressed, "hello deflate payload"},
+		} {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(tc.body))
+			r.Header.Set("Content-Encoding", tc.encoding)
+			c.Reset(w, r)
+			require.NoError(t, c.Result.Err)
+			assertReaderContents(t, tc.want, c.Request.Body)
+		}
+	})
+
+	t.Run("multistream_gzip", func(t *testing.T) {
+		var combined []byte
+		combined = append(combined, gzipCompressString("part1-")...)
+		combined = append(combined, gzipCompressString("part2")...)
+
+		var c Context
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(combined))
+		r.Header.Set("Content-Encoding", "gzip")
+		c.Reset(w, r)
+		require.NoError(t, c.Result.Err)
+		assertReaderContents(t, "part1-part2", c.Request.Body)
+	})
+
+	t.Run("invalid_checksum", func(t *testing.T) {
+		for _, tc := range []struct {
+			encoding string
+			body     []byte
+			wantErr  error
+		}{
+			{"gzip", append([]byte(nil), gzipCompressed...), gzip.ErrChecksum},
+			{"deflate", append([]byte(nil), deflateCompressed...), zlib.ErrChecksum},
+		} {
+			// Flip a byte in the trailing checksum.
+			tc.body[len(tc.body)-1] ^= 0xff
+			var c Context
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(tc.body))
+			r.Header.Set("Content-Encoding", tc.encoding)
+			c.Reset(w, r)
+			require.NoError(t, c.Result.Err)
+			_, err := io.ReadAll(c.Request.Body)
+			assert.ErrorIs(t, err, tc.wantErr)
+		}
+	})
+}
+
 func TestContextResetReleasesRequestBody(t *testing.T) {
 	gzipCompressed := gzipCompressString("contents")
 	deflateCompressed := zlibCompressString("contents")
@@ -391,6 +487,73 @@ func BenchmarkContextResetContentEncoding(b *testing.B) {
 	benchmark("gzip_sniff", "", bytes.NewReader(gzipCompressed))
 	benchmark("deflate", "deflate", bytes.NewReader(deflateCompressed))
 	benchmark("deflate_sniff", "", bytes.NewReader(deflateCompressed))
+}
+
+func BenchmarkContextDecompress(b *testing.B) {
+	payloads := []struct {
+		name string
+		file string
+	}{
+		{"events_7KB", "events.ndjson"},
+		{"heavy_390KB", "heavy.ndjson"},
+	}
+
+	for _, p := range payloads {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "intake-v2", p.file))
+		require.NoError(b, err)
+
+		gzipCompressed := gzipCompressString(string(raw))
+		deflateCompressed := zlibCompressString(string(raw))
+
+		cases := []struct {
+			name            string
+			contentEncoding string
+			compressed      []byte
+		}{
+			{"gzip", "gzip", gzipCompressed},
+			{"gzip_sniff", "", gzipCompressed},
+			{"deflate", "deflate", deflateCompressed},
+			{"deflate_sniff", "", deflateCompressed},
+		}
+
+		for _, tc := range cases {
+			b.Run(p.name+"/"+tc.name, func(b *testing.B) {
+				w := httptest.NewRecorder()
+				r := httptest.NewRequest(http.MethodPost, "/intake/v2/events", nil)
+				if tc.contentEncoding != "" {
+					r.Header.Set("Content-Encoding", tc.contentEncoding)
+				}
+				r.ContentLength = int64(len(tc.compressed))
+
+				var c Context
+				reader := bytes.NewReader(tc.compressed)
+				readCloser := io.NopCloser(reader)
+				buf := make([]byte, 32*1024)
+
+				b.SetBytes(int64(len(raw)))
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					reader.Reset(tc.compressed)
+					r.Body = readCloser
+					r.ContentLength = int64(len(tc.compressed))
+					c.Reset(w, r)
+					if c.Result.Err != nil {
+						b.Fatal(c.Result.Err)
+					}
+					for {
+						_, err := c.Request.Body.Read(buf)
+						if err == io.EOF {
+							break
+						}
+						if err != nil {
+							b.Fatal(err)
+						}
+					}
+				}
+			})
+		}
+	}
 }
 
 func TestContext_Header(t *testing.T) {
