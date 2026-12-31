@@ -1133,11 +1133,11 @@ Contents of probable licence file $GOMODCACHE/github.com/elastic/gmux@v0.3.3/LIC
 
 --------------------------------------------------------------------------------
 Dependency : github.com/elastic/go-docappender/v2
-Version: v2.16.1-0.20261231161051-0f25d94d548a
+Version: v2.16.1-0.20261231163456-e9edd829156b
 Licence type (autodetected): Apache-2.0
 --------------------------------------------------------------------------------
 
-Contents of probable licence file $GOMODCACHE/github.com/elastic/go-docappender/v2@v2.16.1-0.20261231161051-0f25d94d548a/LICENSE:
+Contents of probable licence file $GOMODCACHE/github.com/elastic/go-docappender/v2@v2.16.1-0.20261231163456-e9edd829156b/LICENSE:
 
                                  Apache License
                            Version 2.0, January 2004
