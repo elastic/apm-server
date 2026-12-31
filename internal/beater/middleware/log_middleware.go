@@ -82,8 +82,8 @@ func loggerWithRequestContext(logger *logp.Logger, c *request.Context) *logp.Log
 func loggerWithTraceContext(c *request.Context) (*logp.Logger, error) {
 	span := trace.SpanFromContext(c.Request.Context())
 	if span == nil || !span.SpanContext().IsValid() {
-		uuid := uuid.NewV4()
-		return c.Logger.With("http.request.id", uuid.String()), nil
+		id := uuid.NewV4()
+		return c.Logger.With("http.request.id", id.String()), nil
 	}
 	// This request is being traced, grab its IDs to add to logs.
 	spanContext := span.SpanContext()
