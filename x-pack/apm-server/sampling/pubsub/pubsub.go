@@ -120,10 +120,7 @@ func (p *Pubsub) indexSampledTraceIDs(ctx context.Context, traceIDs <-chan strin
 				return err
 			}
 			data := w.Bytes()
-			if _, err := appender.AddBatch(ctx, []docappender.BulkIndexerItem{{
-				Index: index,
-				Body:  bytes.NewReader(data),
-			}}); err != nil {
+			if err := appender.Add(ctx, index, bytes.NewReader(data)); err != nil {
 				p.config.Logger.With(
 					logp.Error(err),
 					logp.Reflect("event", &doc),
