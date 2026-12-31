@@ -132,7 +132,9 @@ type pooledReader struct {
 	indexBuilder strings.Builder
 }
 
-// Release is called by the appender for a document that will not be written.
+// Release is called by the appender for a document that will not be written,
+// either because it could not be enqueued or because it was dropped while
+// the appender was closing.
 func (r *pooledReader) Release() {
 	r.reset()
 }
