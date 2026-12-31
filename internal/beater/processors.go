@@ -23,6 +23,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.elastic.co/fastjson"
@@ -90,6 +91,11 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 	pool.New = func() any {
 		return &pooledReader{pool: &pool}
 	}
+	acquireReader := func() *pooledReader {
+		r := pool.Get().(*pooledReader)
+		r.released.Store(false)
+		return r
+	}
 	return func(ctx context.Context, b *modelpb.Batch) error {
 		// Documents are appended straight into batches owned by the Appender,
 		// which enqueues each batch as soon as it is full, rather than one
@@ -100,7 +106,7 @@ func newDocappenderBatchProcessor(a *docappender.Appender) modelpb.ProcessBatchF
 		// Close releases the readers of the documents that were not enqueued.
 		defer w.Close()
 		for _, event := range *b {
-			r := pool.Get().(*pooledReader)
+			r := acquireReader()
 			if err := modeljson.MarshalAPMEvent(event, &r.jsonw); err != nil {
 				r.reset()
 				// Keep the events before the invalid one, like events that
@@ -130,6 +136,13 @@ type pooledReader struct {
 	pool         *sync.Pool
 	jsonw        fastjson.Writer
 	indexBuilder strings.Builder
+
+	// released is set while the reader is in the pool, so that releasing it
+	// again before it is acquired is a no-op instead of putting it into the
+	// pool twice, which would hand it to two users at once. It cannot protect
+	// against a stale release after another user acquired the reader, so
+	// the owner must release it exactly once: the appender does after Add.
+	released atomic.Bool
 }
 
 // Release is called by the appender for a document that will not be written,
@@ -150,6 +163,9 @@ func (r *pooledReader) WriteTo(w io.Writer) (int64, error) {
 }
 
 func (r *pooledReader) reset() {
+	if !r.released.CompareAndSwap(false, true) {
+		return
+	}
 	r.jsonw.Reset()
 	r.indexBuilder.Reset()
 	r.pool.Put(r)
