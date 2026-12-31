@@ -19,7 +19,11 @@ package beater
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +31,8 @@ import (
 
 	"github.com/elastic/apm-data/model/modelpb"
 	"github.com/elastic/apm-server/internal/beater/ratelimit"
+	"github.com/elastic/go-docappender/v2"
+	"github.com/elastic/go-docappender/v2/docappendertest"
 )
 
 func TestRateLimitBatchProcessor(t *testing.T) {
@@ -46,4 +52,62 @@ func TestRateLimitBatchProcessor(t *testing.T) {
 	// and the limit is not high enough to allow another one.
 	err := rateLimitBatchProcessor(ctx, &batch)
 	assert.Equal(t, ratelimit.ErrRateLimitExceeded, err)
+}
+
+func TestDocappenderBatchProcessor(t *testing.T) {
+	var mu sync.Mutex
+	var indices []string
+	var docs [][]byte
+	client := docappendertest.NewMockElasticsearchClient(t, func(w http.ResponseWriter, r *http.Request) {
+		bodies, meta, result, _ := docappendertest.DecodeBulkRequestWithStatsAndMeta(r)
+		mu.Lock()
+		defer mu.Unlock()
+		docs = append(docs, bodies...)
+		for _, m := range meta {
+			indices = append(indices, m.Index)
+		}
+		json.NewEncoder(w).Encode(result)
+	})
+	appender, err := docappender.New(client, docappender.Config{
+		FlushInterval: time.Hour,
+		Scaling:       docappender.ScalingConfig{Disabled: true},
+	})
+	require.NoError(t, err)
+
+	processor := newDocappenderBatchProcessor(appender)
+
+	// An empty batch is a no-op.
+	require.NoError(t, processor(context.Background(), &modelpb.Batch{}))
+
+	// More events than the processor's stack-allocated items array holds,
+	// to also exercise the heap-allocated path.
+	for _, n := range []int{3, 100} {
+		batch := make(modelpb.Batch, n)
+		for i := range batch {
+			batch[i] = &modelpb.APMEvent{
+				Timestamp:  modelpb.FromTime(time.Now()),
+				DataStream: &modelpb.DataStream{Type: "logs", Dataset: "foo", Namespace: "bar"},
+				Message:    "hello",
+			}
+		}
+		require.NoError(t, processor(context.Background(), &batch))
+	}
+
+	// Closing the appender flushes the queued events.
+	require.NoError(t, appender.Close(context.Background()))
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, docs, 103)
+	for i := range docs {
+		assert.Equal(t, "logs-foo-bar", indices[i])
+		assert.Contains(t, string(docs[i]), `"message":"hello"`)
+	}
+
+	// Once the appender is closed, adding events fails.
+	batch := modelpb.Batch{{
+		Timestamp:  modelpb.FromTime(time.Now()),
+		DataStream: &modelpb.DataStream{Type: "logs", Dataset: "foo", Namespace: "bar"},
+	}}
+	assert.ErrorIs(t, processor(context.Background(), &batch), docappender.ErrClosed)
 }
